@@ -1,5 +1,9 @@
 name: Release
 
+# This file is called publish.yml on purpose. The organisation's auto-release skips any
+# repo that has a release.yml or main-release.yml, taking it to tag its own releases. This repo
+# does not: the org tags main, and this workflow only builds and publishes the tag.
+
 # A tag vX.Y.Z builds static musl binaries (amd64, arm64) and the multi-arch
 # container image, signs the image with cosign (keyless) and attaches SBOM and
 # provenance. The tag is made automatically from main (the org's auto-release:
