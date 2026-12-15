@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes the release version into the workspace from a tag (vX.Y.Z), so the binaries report it.
-# Releases are tagged automatically from main (the org's auto-release), and the tag is the version:
+# main-release.yml works out the version from the tags, and that tag is the version of the build:
 # nothing in the repository is edited to release. Run it before any cargo command in the release.
 set -euo pipefail
 tag="${1:?usage: stamp-version.sh vX.Y.Z}"
