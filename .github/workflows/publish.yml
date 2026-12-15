@@ -1,6 +1,6 @@
 name: Release
 
-# This file is called publish.yml on purpose. The org's auto-release (nyuchi/.github) skips any
+# This file is called publish.yml on purpose. The organisation's auto-release skips any
 # repo that has a release.yml or main-release.yml, taking it to tag its own releases. This repo
 # does not: the org tags main, and this workflow only builds and publishes the tag.
 
