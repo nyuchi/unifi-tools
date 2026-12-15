@@ -8,7 +8,7 @@ Nothing here has been done for you: the repository is private and nothing is pub
 - [ ] **Branding**: README says "not affiliated with Ubiquiti"; no Ubiquiti logos or artwork; "UniFi" is used descriptively.
 - [ ] **API terms**: read Ubiquiti's current Site Manager API terms and fair-use limits; the project is rate-limit friendly by design (90 requests per minute per console, caches), and says so.
 - [ ] **Actions pinned**: pin the Docker, cosign and attestation actions in `.github/workflows` to full commit SHAs (they use version tags now).
-- [ ] **Release path**: tag-only releases (`vX.Y.Z` matching the workspace version), built by `release.yml`; enable immutable releases and tag protection in the repository settings.
+- [ ] **Release path**: releases are automatic. The org's auto-release tags `main` (a merge titled `fix:`, `chore:`, `docs:` or `ci:` is a patch, `feat:` a minor, a major only by hand), and `release.yml` builds that tag; its number is the version of the build (`.github/scripts/stamp-version.sh`). Enable immutable releases and tag protection in the repository settings.
 - [ ] **Plugin**: `claude plugin validate .` passes (last output in [plugin-validate.txt](plugin-validate.txt)); add it to CI if the CLI is installable there.
 - [ ] **Registry**: edit `server.json` (name, image tag) and publish it to the MCP Registry yourself.
 - [ ] **Contact**: set a private security contact in `SECURITY.md`.

@@ -1,7 +1,7 @@
 [package]
 name = "bundu-access-jwt"
 description = "Cloudflare Access JWT verification: RS256 only, JWKS cache, strict URL policy, optional axum middleware. TLS and JWT crypto on aws-lc-rs"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"

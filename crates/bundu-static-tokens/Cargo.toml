@@ -1,7 +1,7 @@
 [package]
 name = "bundu-static-tokens"
 description = "Static bearer tokens for LAN and home use: stored as SHA-256 hashes with a tier per token, constant-time comparison"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
