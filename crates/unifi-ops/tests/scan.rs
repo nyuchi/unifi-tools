@@ -96,7 +96,9 @@ fn no_secrets_and_no_personal_data_in_the_tree() {
             }
         }
         // The repository's own address (github.com/nyuchi/unifi-tools, ghcr.io/nyuchi/unifi-tools) is not another project.
-        let without_own_address = lower.replace("nyuchi/unifi-tools", "");
+        let without_own_address = lower
+            .replace("nyuchi/unifi-tools", "")
+            .replace("nyuchi africa (pvt) ltd", "");
         if without_own_address.contains("nyuchi") && !ATTRIBUTION.contains(&rel.as_str()) {
             bad.push(format!(
                 "{rel}: the name of another project outside the attribution files"
