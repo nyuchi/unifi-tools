@@ -9,11 +9,11 @@
 
 ## Authentication modes (same tiers in each)
 
-| Mode | Set | Notes |
-| --- | --- | --- |
+| Mode                 | Set                                                      | Notes                                                                                                                                                                                                                                                       |
+| -------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Static bearer tokens | `MCP_BEARER_TOKENS_FILE`, `DASHBOARD_BEARER_TOKENS_FILE` | SHA-256 hashes with a tier each, constant-time compare. For LAN and home use. Use TLS if the link leaves your machine. The dashboard's browser login for this mode (secure cookie, CSRF, rate limit) is phase 2; today it takes the `Authorization` header. |
-| Cloudflare Access | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | RS256 JWT, issuer and audience bound, JWKS cached. Works with Claude custom connectors (OAuth). |
-| Generic OIDC | `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL` | RS256 or ES256; `none` and HS* are refused. Same URL rules. |
+| Cloudflare Access    | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`                       | RS256 JWT, issuer and audience bound, JWKS cached. Works with Claude custom connectors (OAuth).                                                                                                                                                             |
+| Generic OIDC         | `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL`          | RS256 or ES256; `none` and HS* are refused. Same URL rules.                                                                                                                                                                                                 |
 
 Tiers: everyone verified may read.
 
@@ -23,16 +23,16 @@ Tiers: everyone verified may read.
 
 ## Threat model
 
-| Threat | Mitigation |
-| --- | --- |
-| A panic on a malformed API answer | no `panic = abort`; every handler runs under a catch-panic layer (a 500, not a crash); the poller runs each tick in its own task; parsers parse rather than slice, and `crates/unifi-ops/tests/hostile.rs` feeds them hostile input |
-| An identity provider that lets users claim another person's email | OIDC tiers need `email_verified: true` or a configured subject |
-| A tool or prompt injection tricks the model into changing the network | writes off by default; per-call `confirm`; tiers; audit log; the skills teach dry run first |
-| Key theft | key only in a secret file; never in output; read-only container root, no capabilities; rotate at unifi.ui.com if exposed |
-| Exposed port | loopback default; refuse to start off-loopback without auth |
-| DNS rebinding against the dashboard | Host allowlist and private-peer check on every route |
-| Wrong firewall zone (duplicate names) | zone from the owning network; duplicate names refuse |
-| Rate-limit exhaustion of the console (about 100 requests/min) | per-console limiter at 90/min, caches, bounded pages |
+| Threat                                                                | Mitigation                                                                                                                                                                                                                          |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A panic on a malformed API answer                                     | no `panic = abort`; every handler runs under a catch-panic layer (a 500, not a crash); the poller runs each tick in its own task; parsers parse rather than slice, and `crates/unifi-ops/tests/hostile.rs` feeds them hostile input |
+| An identity provider that lets users claim another person's email     | OIDC tiers need `email_verified: true` or a configured subject                                                                                                                                                                      |
+| A tool or prompt injection tricks the model into changing the network | writes off by default; per-call `confirm`; tiers; audit log; the skills teach dry run first                                                                                                                                         |
+| Key theft                                                             | key only in a secret file; never in output; read-only container root, no capabilities; rotate at unifi.ui.com if exposed                                                                                                            |
+| Exposed port                                                          | loopback default; refuse to start off-loopback without auth                                                                                                                                                                         |
+| DNS rebinding against the dashboard                                   | Host allowlist and private-peer check on every route                                                                                                                                                                                |
+| Wrong firewall zone (duplicate names)                                 | zone from the owning network; duplicate names refuse                                                                                                                                                                                |
+| Rate-limit exhaustion of the console (about 100 requests/min)         | per-console limiter at 90/min, caches, bounded pages                                                                                                                                                                                |
 
 Out of scope: the security of the UniFi console itself, and a compromised host running the containers.
 

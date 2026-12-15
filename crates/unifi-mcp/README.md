@@ -9,22 +9,22 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 
 ## Tools (14)
 
-| Tool | Tier | What |
-| --- | --- | --- |
-| `unifi_api_status` | read | connectivity, key check, counts of consoles, sites, devices |
-| `unifi_list_hosts` | read | every console the key sees |
-| `unifi_list_sites` | read | every site on every console (with `host_id`) |
-| `unifi_list_devices` | read | devices across all consoles (or `host_id`), paged |
-| `unifi_list_clients` | read | connected clients of one site, paged |
-| `unifi_list_networks` | read | networks/VLANs, SSIDs (never passphrases), port forwards |
-| `unifi_list_firewall_policies` | read | policies with zones and order; `bindings_only`, paged |
-| `unifi_list_firewall_zones` | read | zones and their networks |
-| `unifi_list_dhcp` | read | DHCP scopes and fixed-IP reservations |
-| `unifi_restart_device` | write | restart a device by MAC |
-| `unifi_power_cycle_port` | write | power-cycle one PoE port |
-| `unifi_guest_access` | write | authorize or revoke guest access |
-| `unifi_firewall_binding_add` | admin | create one `bind: <label>` ALLOW policy |
-| `unifi_firewall_binding_remove` | admin | delete the `bind: <label>` policy |
+| Tool                            | Tier  | What                                                        |
+| ------------------------------- | ----- | ----------------------------------------------------------- |
+| `unifi_api_status`              | read  | connectivity, key check, counts of consoles, sites, devices |
+| `unifi_list_hosts`              | read  | every console the key sees                                  |
+| `unifi_list_sites`              | read  | every site on every console (with `host_id`)                |
+| `unifi_list_devices`            | read  | devices across all consoles (or `host_id`), paged           |
+| `unifi_list_clients`            | read  | connected clients of one site, paged                        |
+| `unifi_list_networks`           | read  | networks/VLANs, SSIDs (never passphrases), port forwards    |
+| `unifi_list_firewall_policies`  | read  | policies with zones and order; `bindings_only`, paged       |
+| `unifi_list_firewall_zones`     | read  | zones and their networks                                    |
+| `unifi_list_dhcp`               | read  | DHCP scopes and fixed-IP reservations                       |
+| `unifi_restart_device`          | write | restart a device by MAC                                     |
+| `unifi_power_cycle_port`        | write | power-cycle one PoE port                                    |
+| `unifi_guest_access`            | write | authorize or revoke guest access                            |
+| `unifi_firewall_binding_add`    | admin | create one `bind: <label>` ALLOW policy                     |
+| `unifi_firewall_binding_remove` | admin | delete the `bind: <label>` policy                           |
 
 All tools declare `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, a title and an `outputSchema`; results are bounded (lists take `limit` up to 200 and `offset`; a result over 90 KB is refused). Field names are snake_case (`product_line`, `connected_at`).
 
@@ -36,7 +36,7 @@ Read tools take optional `host_id` and `site_id`. With exactly one console (or o
 
 A write runs only if all of these hold: the caller's tier (restart, power-cycle, guest: write; firewall bindings: admin), `UNIFI_WRITES_ENABLED=true`, `confirm: true`, the per-caller write rate limit, and the audit log accepting the entry (when `UNIFI_AUDIT_FILE` is set, an unwritable file blocks the write). `dry_run: true` previews and changes nothing; it works with the writes switch off and does not need `confirm`. Refusals name what is missing, for example `needs the unifi:write permission (your email must be in UNIFI_WRITE_EMAILS ...)`.
 
-Firewall changes only ever touch policies whose name starts with `bind: `. `add` creates a one-way ALLOW with return traffic between two **private** addresses in different zones for 1 to 16 ports, resolving each zone through the network that owns the address (never by zone name; duplicate zone names are refused) and refusing a name that already exists. `remove` matches the exact name, only user-defined policies, and re-checks the prefix before deleting. A policy not named `bind: ...` cannot be edited or deleted by any tool.
+Firewall changes only ever touch policies whose name starts with `bind:`. `add` creates a one-way ALLOW with return traffic between two **private** addresses in different zones for 1 to 16 ports, resolving each zone through the network that owns the address (never by zone name; duplicate zone names are refused) and refusing a name that already exists. `remove` matches the exact name, only user-defined policies, and re-checks the prefix before deleting. A policy not named `bind: ...` cannot be edited or deleted by any tool.
 
 ### Audit
 

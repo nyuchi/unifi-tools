@@ -39,17 +39,17 @@ Apple `container`: [docs/apple-container.md](docs/apple-container.md). Bare bina
 
 ## Layout
 
-| Path | What |
-| --- | --- |
-| `crates/unifi-client` | the one UniFi client (Site Manager and connector APIs, rate limiter, zone logic) |
-| `crates/unifi-mcp` | the MCP server (14 tools, three tiers) |
-| `crates/unifi-poller` | the watchdog |
-| `crates/unifi-history` | tick model, day-file store, buckets, probes, threat summary |
-| `crates/unifi-monitoring` | managed monitoring bindings, acceptance checks, SNMPv3/IPFIX/syslog |
-| `crates/unifi-ops` | the CLI |
-| `crates/bundu-access-jwt`, `crates/bundu-static-tokens` | self-contained auth crates (Access/OIDC JWT, hashed bearer tokens) |
-| `dashboard` | the Axum dashboard skeleton ([phase 2](dashboard/README.md)) |
-| `plugin/` (skills, manifest, `.mcp.json`), `.claude-plugin/marketplace.json`, `server.json` | agent skills, plugin, registry metadata |
+| Path                                                                                        | What                                                                             |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `crates/unifi-client`                                                                       | the one UniFi client (Site Manager and connector APIs, rate limiter, zone logic) |
+| `crates/unifi-mcp`                                                                          | the MCP server (14 tools, three tiers)                                           |
+| `crates/unifi-poller`                                                                       | the watchdog                                                                     |
+| `crates/unifi-history`                                                                      | tick model, day-file store, buckets, probes, threat summary                      |
+| `crates/unifi-monitoring`                                                                   | managed monitoring bindings, acceptance checks, SNMPv3/IPFIX/syslog              |
+| `crates/unifi-ops`                                                                          | the CLI                                                                          |
+| `crates/bundu-access-jwt`, `crates/bundu-static-tokens`                                     | self-contained auth crates (Access/OIDC JWT, hashed bearer tokens)               |
+| `dashboard`                                                                                 | the Axum dashboard skeleton ([phase 2](dashboard/README.md))                     |
+| `plugin/` (skills, manifest, `.mcp.json`), `.claude-plugin/marketplace.json`, `server.json` | agent skills, plugin, registry metadata                                          |
 
 ## Monitoring stacks
 
