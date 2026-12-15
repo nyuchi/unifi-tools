@@ -8,12 +8,7 @@
   "homepage": "https://github.com/nyuchi/unifi-tools",
   "repository": "https://github.com/nyuchi/unifi-tools",
   "license": "Apache-2.0",
-  "keywords": [
-    "unifi",
-    "network",
-    "mcp",
-    "firewall"
-  ],
+  "keywords": ["unifi", "network", "mcp", "firewall"],
   "icon": ".claude-plugin/icon.png",
   "privacyPolicyUrl": "https://github.com/nyuchi/unifi-tools/blob/main/docs/privacy.md"
 }

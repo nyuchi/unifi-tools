@@ -11,11 +11,11 @@ let verifier = bundu_access_jwt::Verifier::new(&cfg, http_client);
 let claims = verifier.authenticate(&headers).await?; // claims.email, claims.subject
 ```
 
-| Variable | Meaning |
-| --- | --- |
-| `ACCESS_TEAM_DOMAIN` | `https://<team>.cloudflareaccess.com` (also the JWT issuer) |
-| `ACCESS_AUD` | the application's AUD tag; a comma-separated list is accepted |
-| `ACCESS_JWKS_URL` | optional; default `<team domain>/cdn-cgi/access/certs` |
+| Variable             | Meaning                                                       |
+| -------------------- | ------------------------------------------------------------- |
+| `ACCESS_TEAM_DOMAIN` | `https://<team>.cloudflareaccess.com` (also the JWT issuer)   |
+| `ACCESS_AUD`         | the application's AUD tag; a comma-separated list is accepted |
+| `ACCESS_JWKS_URL`    | optional; default `<team domain>/cdn-cgi/access/certs`        |
 
 Every URL goes through `safe_url::trim_url`: https, or http only when the
 parsed host is exactly `localhost`, `127.0.0.1` or `[::1]`; userinfo, query,

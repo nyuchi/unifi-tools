@@ -15,8 +15,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
-          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - {runner: ubuntu-latest, target: x86_64-unknown-linux-musl}
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
@@ -46,14 +46,14 @@ jobs:
           for b in unifi-mcp unifi-poller unifi-dashboard unifi-ops; do
             cp target/${{ matrix.target }}/release/$b dist/$b-${{ matrix.target }}
           done
-          cd dist && sha256sum * > SHA256SUMS-${{ matrix.target }}
+          cd dist && sha256sum -- * > SHA256SUMS-${{ matrix.target }}
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "Static binaries and the container image. See CHANGELOG.md."
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "Static binaries and the container image."
           fi
           gh release upload "$TAG" dist/* --clobber
 
