@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Safe skills and an MCP connection for UniFi: network overview, client troubleshooting, firewall bindings, security review, multi-site selection and write safety.",
   "author": {
-    "name": "Bryan Fawcett"
+    "name": "Nyuchi Africa (PVT) Ltd"
   },
   "homepage": "https://github.com/nyuchi/unifi-tools",
   "repository": "https://github.com/nyuchi/unifi-tools",
