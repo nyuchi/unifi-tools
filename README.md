@@ -59,4 +59,6 @@ UniFi data and alerts live here. Infrastructure monitoring (Prometheus, Loki, Gr
 
 [Security and threat model](docs/security.md) · [FAQ and troubleshooting](docs/faq.md) · [Publishing checklist](docs/publish-checklist.md) · [Privacy](docs/privacy.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
+Copyright 2026 Nyuchi Africa (PVT) Ltd. Developed by Bryan Fawcett.
+
 Licence: Apache-2.0. Portions derive from an Apache-2.0 monitoring toolkit; see [NOTICE](NOTICE).

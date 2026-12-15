@@ -1,5 +1,6 @@
-UniFi
-Copyright 2026 Bryan Fawcett
+UniFi tools
+Copyright 2026 Nyuchi Africa (PVT) Ltd
+Developed by Bryan Fawcett
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
@@ -8,7 +9,7 @@ licensed toolkit that prepares a UniFi Network site for monitoring (managed
 firewall bindings, acceptance checks, SNMPv3, IPFIX and syslog settings):
 
     unifi-monitoring
-    Copyright 2026 Nyuchi
+    Copyright 2026 Nyuchi Africa (PVT) Ltd
 
 Its history is preserved in this repository (see the merge commit that adds
 legacy/unifi-monitoring, and the Rust port in crates/unifi-monitoring).
