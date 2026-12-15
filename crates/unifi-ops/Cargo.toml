@@ -27,5 +27,5 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-unifi-poller = { path = "../unifi-poller", version = "0.1.0" }
+unifi-poller = { path = "../unifi-poller" }
 axum.workspace = true

@@ -40,11 +40,11 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 tower-http = { version = "0.6", default-features = false, features = ["catch-panic"] }
 
-unifi-client = { path = "crates/unifi-client", version = "0.1.0" }
-bundu-access-jwt = { path = "crates/bundu-access-jwt", version = "0.1.0" }
-bundu-static-tokens = { path = "crates/bundu-static-tokens", version = "0.1.0" }
-unifi-history = { path = "crates/unifi-history", version = "0.1.0" }
-unifi-monitoring = { path = "crates/unifi-monitoring", version = "0.1.0" }
+unifi-client = { path = "crates/unifi-client" }
+bundu-access-jwt = { path = "crates/bundu-access-jwt" }
+bundu-static-tokens = { path = "crates/bundu-static-tokens" }
+unifi-history = { path = "crates/unifi-history" }
+unifi-monitoring = { path = "crates/unifi-monitoring" }
 
 [profile.release]
 lto = true
