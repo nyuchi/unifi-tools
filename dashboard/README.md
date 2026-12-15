@@ -4,12 +4,12 @@ An Axum server. **Phase 1 (this skeleton)**: configuration, the Host allowlist a
 
 ## JSON API (live)
 
-| Route | Payload |
-| --- | --- |
-| `GET /api/status` | `{ok, baseUrl, latencyMs, siteCount}` or `{ok:false, error}` (always 200) |
-| `GET /api/overview` | sites, consoles, devices, clients, networks/WLANs/port forwards, live device stats, port profiles, firewall zones and policies, TCP probes; cached 8 s; extras are `null` when the console bridge fails |
-| `GET /api/history?range=6h\|24h\|7d` | `{ok, range, bucketMin, count, buckets[], services[]}`; without `range`, `?ticks=N` raw ticks (max 2016) |
-| `GET /api/threats` | the 14-day security-event summary (counts, per-day series in Asia/Singapore days, grouped rows, newest 25); cached 60 s |
+| Route                                | Payload                                                                                                                                                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/status`                    | `{ok, baseUrl, latencyMs, siteCount}` or `{ok:false, error}` (always 200)                                                                                                                               |
+| `GET /api/overview`                  | sites, consoles, devices, clients, networks/WLANs/port forwards, live device stats, port profiles, firewall zones and policies, TCP probes; cached 8 s; extras are `null` when the console bridge fails |
+| `GET /api/history?range=6h\|24h\|7d` | `{ok, range, bucketMin, count, buckets[], services[]}`; without `range`, `?ticks=N` raw ticks (max 2016)                                                                                                |
+| `GET /api/threats`                   | the 14-day security-event summary (counts, per-day series in Asia/Singapore days, grouped rows, newest 25); cached 60 s                                                                                 |
 
 Bucket fields (`unifi-history::Bucket`): `t, n, wan, lat, latMax, on, tot, cl, wifi, wired, rx, tx, cpu, dev{mac: fraction}`. The history store is `DATA_DIR/history-YYYY-MM-DD.jsonl[.gz]`, written by the poller.
 
@@ -17,14 +17,12 @@ Bucket fields (`unifi-history::Bucket`): `t, n, wan, lat, latMax, on, tot, cl, w
 
 Server-rendered by the binary: no script, no external asset, no Node. Mzizi Roots components (`card`, `badge`, `alert`, `progress`, `chart`, `separator`) carry the structure; the stylesheet is generated from `mzizi-tokens` roles for light and dark (`/assets/dashboard.css`, content-hashed). Icons are round (a circle with round-capped strokes). Charts are inline SVG with a text summary, so the numbers are readable without the picture.
 
-| Page | Shows |
-| --- | --- |
-| `/` Overview — home network | connection and latency, devices online, clients, 24-hour threats, gateway load and internet rate, networks, watched hosts |
-| `/devices` Devices — status and load | every device of the console with state, firmware, uptime, processor and memory |
-| `/clients` Clients — wired and wireless | filter links for wireless and wired |
-| `/threats` Threats — last 14 days | counts, per-day bars, severity chips, grouped events (times in SGT) |
-| `/history` History — uptime and traffic | six charts for 6 hours, 24 hours or 7 days, and the watched services |
-| `/firewall` Firewall bindings — read-only view | `bind: ` and `mon: ` policies, zones, other policies; nothing can be changed here |
+- `/` Overview — home network: connection and latency, devices online, clients, 24-hour threats, gateway load and internet rate, networks, watched hosts
+- `/devices` Devices — status and load: every device of the console with state, firmware, uptime, processor and memory
+- `/clients` Clients — wired and wireless: filter links for wireless and wired
+- `/threats` Threats — last 14 days: counts, per-day bars, severity chips, grouped events (times in SGT)
+- `/history` History — uptime and traffic: six charts for 6 hours, 24 hours or 7 days, and the watched services
+- `/firewall` Firewall bindings — read-only view: `bind:` and `mon:` policies, zones, other policies; nothing can be changed here
 
 Every page takes `?site=<site id>`: the switcher lists every site the key can see and each page, link and API call keeps the choice. An unknown or malformed id is shown as a message, never guessed.
 
