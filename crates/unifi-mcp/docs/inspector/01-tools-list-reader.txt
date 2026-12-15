@@ -1,0 +1,1562 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/list
+
+{
+  "tools": [
+    {
+      "name": "unifi_api_status",
+      "title": "UniFi API status",
+      "description": "Check connectivity to the UniFi cloud API with the configured key and count consoles, sites and devices. Run this first when any other unifi_* tool fails: the error says what to fix (missing key, rejected key, unreachable). Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "base_url": {
+            "type": "string"
+          },
+          "device_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "host_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "latency_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "online_devices": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "site_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "writes_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "base_url",
+          "latency_ms",
+          "site_count",
+          "host_count",
+          "device_count",
+          "online_devices",
+          "writes_enabled"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_firewall_binding_add",
+      "title": "Add firewall service binding",
+      "description": "WRITE (unifi:admin). Create one one-way ALLOW policy named `bind: <label>` between two private addresses in different zones for specific ports, on an explicit host_id and site_id. Zones are resolved from the networks that own the addresses. Only `bind: ` policies are ever created. Disabled unless UNIFI_WRITES_ENABLED=true. Needs confirm: true (or dry_run: true to see the policy); audited and rate limited.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_ip": {
+            "description": "Address that initiates the connection (private IPv4).",
+            "type": "string"
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "host_id": {
+            "description": "Console id from unifi_list_hosts (required, no default).",
+            "type": "string"
+          },
+          "label": {
+            "description": "Policy label; the policy is named `bind: <label>`. Default `<client> -> <server>:<ports>`.",
+            "maxLength": 80,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ports": {
+            "description": "Destination ports (1 to 16 numbers, 1-65535).",
+            "items": {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
+          "server_ip": {
+            "description": "Address that receives it (private IPv4, in another zone).",
+            "type": "string"
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites (required, no default).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_id",
+          "site_id",
+          "client_ip",
+          "server_ip",
+          "ports"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "True when nothing was changed (a preview).",
+            "type": "boolean"
+          },
+          "host_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "plan": {
+            "description": "The policy that would be, or was, created or the policies removed."
+          },
+          "site_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "host_id",
+          "site_id",
+          "dry_run",
+          "action",
+          "detail",
+          "plan"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_firewall_binding_remove",
+      "title": "Remove firewall service binding",
+      "description": "WRITE (unifi:admin). Delete the policy named `bind: <label>` on an explicit host_id and site_id. Policies whose name does not start with `bind: ` are never touched. Disabled unless UNIFI_WRITES_ENABLED=true. Needs confirm: true (or dry_run: true); audited and rate limited.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "default": false,
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "host_id": {
+            "description": "Console id from unifi_list_hosts (required, no default).",
+            "type": "string"
+          },
+          "label": {
+            "description": "The binding label, with or without the `bind: ` prefix.",
+            "maxLength": 90,
+            "minLength": 1,
+            "type": "string"
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites (required, no default).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_id",
+          "site_id",
+          "label"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "True when nothing was changed (a preview).",
+            "type": "boolean"
+          },
+          "host_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "plan": {
+            "description": "The policy that would be, or was, created or the policies removed."
+          },
+          "site_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "host_id",
+          "site_id",
+          "dry_run",
+          "action",
+          "detail",
+          "plan"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_guest_access",
+      "title": "Grant or revoke guest access",
+      "description": "WRITE (unifi:write). Authorize or unauthorize guest access for one client id (from unifi_list_clients) on an explicit host_id and site_id. Revoking disconnects the client. Disabled unless UNIFI_WRITES_ENABLED=true. Needs confirm: true (or dry_run: true); audited and rate limited.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "authorize": {
+            "description": "true grants guest access; false revokes it and disconnects the client.",
+            "type": "boolean"
+          },
+          "client_id": {
+            "description": "Client id from unifi_list_clients.",
+            "type": "string"
+          },
+          "confirm": {
+            "default": false,
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "host_id": {
+            "description": "Console id from unifi_list_hosts (required, no default).",
+            "type": "string"
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites (required, no default).",
+            "type": "string"
+          },
+          "time_limit_minutes": {
+            "description": "Access duration in minutes (authorize only).",
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "host_id",
+          "site_id",
+          "client_id",
+          "authorize"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "True when nothing was changed (a preview).",
+            "type": "boolean"
+          },
+          "host_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "plan": {
+            "description": "The policy that would be, or was, created or the policies removed."
+          },
+          "site_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "host_id",
+          "site_id",
+          "dry_run",
+          "action",
+          "detail",
+          "plan"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_list_clients",
+      "title": "List connected clients",
+      "description": "List devices currently connected on one site (name, wired/wireless, IP, MAC, connected-since, network, VLAN). Pass host_id and site_id when several consoles or sites exist (otherwise the error lists the choices). Paged. Client ids feed unifi_guest_access. Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "description": "Console id from unifi_list_hosts. Optional when only one console exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "default": 100,
+            "description": "Maximum rows to return (1 to 200, default 100).",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Rows to skip, for paging.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites. Optional when the console has one site.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "clients": {
+            "items": {
+              "$ref": "#/$defs/ClientOut"
+            },
+            "type": "array"
+          },
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_offset": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clients",
+          "total",
+          "count",
+          "offset",
+          "has_more",
+          "next_offset"
+        ],
+        "$defs": {
+          "ClientOut": {
+            "properties": {
+              "access": {
+                "type": "string"
+              },
+              "connected_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "ip": {
+                "type": "string"
+              },
+              "mac": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "network": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "vlan": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "type",
+              "ip",
+              "mac",
+              "connected_at",
+              "access",
+              "network",
+              "vlan"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_list_devices",
+      "title": "List devices",
+      "description": "List UniFi devices (gateways, switches, access points, cameras) across all consoles, or one with host_id: name, model, MAC, IP, firmware, online state. Paged: limit (default 50, max 200) and offset; has_more/next_offset tell you to continue. Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "description": "Only this console (host id from unifi_list_hosts). Default: every console.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "default": 50,
+            "description": "Maximum devices to return (1 to 200, default 50).",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Devices to skip, for paging.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "product_line": {
+            "$ref": "#/$defs/ProductLine",
+            "description": "network = gateways/switches/APs, protect = cameras, all = everything."
+          }
+        },
+        "$defs": {
+          "ProductLine": {
+            "oneOf": [
+              {
+                "enum": [
+                  "all"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "network",
+                "description": "Gateways, switches and access points.",
+                "type": "string"
+              },
+              {
+                "const": "protect",
+                "description": "Cameras.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/$defs/DeviceOut"
+            },
+            "type": "array"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_offset": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "devices",
+          "total",
+          "count",
+          "offset",
+          "has_more",
+          "next_offset"
+        ],
+        "$defs": {
+          "DeviceOut": {
+            "properties": {
+              "firmware": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "host_id": {
+                "type": "string"
+              },
+              "ip": {
+                "type": "string"
+              },
+              "mac": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "network": {
+                "type": "string"
+              },
+              "product_line": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "vlan": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "host_id",
+              "name",
+              "model",
+              "mac",
+              "ip",
+              "state",
+              "version",
+              "firmware",
+              "product_line",
+              "host",
+              "network",
+              "vlan"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_list_dhcp",
+      "title": "List DHCP scopes and fixed IPs",
+      "description": "DHCP scopes per network (range, lease time) and fixed-IP reservations (MAC, name, address, network) for one site. Fixed IPs are paged. Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "description": "Console id from unifi_list_hosts. Optional when only one console exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "default": 100,
+            "description": "Maximum rows to return (1 to 200, default 100).",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Rows to skip, for paging.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites. Optional when the console has one site.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "fixed_ip_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fixed_ip_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fixed_ips": {
+            "items": {
+              "$ref": "#/$defs/FixedIpOut"
+            },
+            "type": "array"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_offset": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/$defs/DhcpScopeOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "scopes",
+          "fixed_ips",
+          "fixed_ip_total",
+          "fixed_ip_count",
+          "offset",
+          "has_more",
+          "next_offset"
+        ],
+        "$defs": {
+          "DhcpScopeOut": {
+            "properties": {
+              "dhcp_enabled": {
+                "type": "boolean"
+              },
+              "lease_seconds": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "network": {
+                "type": "string"
+              },
+              "range_start": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "range_stop": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "subnet": {
+                "type": "string"
+              },
+              "vlan": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "network",
+              "vlan",
+              "subnet",
+              "dhcp_enabled",
+              "range_start",
+              "range_stop",
+              "lease_seconds"
+            ],
+            "type": "object"
+          },
+          "FixedIpOut": {
+            "properties": {
+              "fixed_ip": {
+                "type": "string"
+              },
+              "mac": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "network": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mac",
+              "name",
+              "fixed_ip",
+              "network"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_list_firewall_policies",
+      "title": "List firewall policies",
+      "description": "List firewall policies of one site with zones, action, order and origin. System policies are left out unless include_system; bindings_only shows just the `bind: ` policies this server manages. Paged. Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bindings_only": {
+            "default": false,
+            "description": "Only the `bind: ` policies this server manages.",
+            "type": "boolean"
+          },
+          "host_id": {
+            "description": "Console id (optional when only one console exists).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "include_system": {
+            "default": false,
+            "description": "Include system-defined (built-in) policies. Default false.",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 100,
+            "description": "Maximum rows to return (1 to 200, default 100).",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "site_id": {
+            "description": "Site id (optional when the console has one site).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_offset": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "policies": {
+            "items": {
+              "$ref": "#/$defs/PolicyOut"
+            },
+            "type": "array"
+          },
+          "system_policies_omitted": {
+            "description": "Built-in policies left out (unless include_system).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "policies",
+          "total",
+          "count",
+          "offset",
+          "has_more",
+          "next_offset",
+          "system_policies_omitted"
+        ],
+        "$defs": {
+          "PolicyOut": {
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "from_zone": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "index": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "logging_enabled": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "managed_binding": {
+                "description": "True when the name starts with `bind: ` (the only policies this server may change).",
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "origin": {
+                "type": "string"
+              },
+              "to_zone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "enabled",
+              "action",
+              "from_zone",
+              "to_zone",
+              "origin",
+              "index",
+              "description",
+              "logging_enabled",
+              "managed_binding"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_list_firewall_zones",
+      "title": "List firewall zones",
+      "description": "List the firewall zones of one site with the networks in each. Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "description": "Console id from unifi_list_hosts. Optional when only one console exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites. Optional when the console has one site.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "zones": {
+            "items": {
+              "$ref": "#/$defs/ZoneOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "zones",
+          "count"
+        ],
+        "$defs": {
+          "ZoneOut": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "networks": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "system": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "networks",
+              "system"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_list_hosts",
+      "title": "List consoles",
+      "description": "List every UniFi console (host) linked to the key: id, name, IP, last connection change and the controllers they run. Use the id as host_id elsewhere. Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hosts": {
+            "items": {
+              "$ref": "#/$defs/HostOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "hosts",
+          "count"
+        ],
+        "$defs": {
+          "HostOut": {
+            "properties": {
+              "controllers": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "ip": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_connection_state_change": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "ip",
+              "last_connection_state_change",
+              "controllers"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_list_networks",
+      "title": "List networks, WLANs and port forwards",
+      "description": "Network inventory for one site: networks/VLANs (purpose, subnet, DHCP, client count), SSIDs (security, bridged network, client count; never passphrases) and WAN port forwards. Pass host_id and site_id when several exist. Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_id": {
+            "description": "Console id from unifi_list_hosts. Optional when only one console exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites. Optional when the console has one site.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "networks": {
+            "items": {
+              "$ref": "#/$defs/NetworkOut"
+            },
+            "type": "array"
+          },
+          "port_forwards": {
+            "items": {
+              "$ref": "#/$defs/PortForwardOut"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "True when a list was cut at 200 rows.",
+            "type": "boolean"
+          },
+          "wlans": {
+            "items": {
+              "$ref": "#/$defs/WlanOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "networks",
+          "wlans",
+          "port_forwards",
+          "truncated"
+        ],
+        "$defs": {
+          "NetworkOut": {
+            "properties": {
+              "client_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "dhcp": {
+                "type": "boolean"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "subnet": {
+                "type": "string"
+              },
+              "vlan": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "enabled",
+              "purpose",
+              "vlan",
+              "subnet",
+              "dhcp",
+              "client_count"
+            ],
+            "type": "object"
+          },
+          "PortForwardOut": {
+            "properties": {
+              "dst_port": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "forward_port": {
+                "type": "string"
+              },
+              "forward_to": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "proto": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "enabled",
+              "proto",
+              "dst_port",
+              "forward_to",
+              "forward_port"
+            ],
+            "type": "object"
+          },
+          "WlanOut": {
+            "description": "A wireless network. There is no passphrase field: it is never read.",
+            "properties": {
+              "client_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "hidden": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_guest": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "network": {
+                "type": "string"
+              },
+              "security": {
+                "type": "string"
+              },
+              "wpa3": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "enabled",
+              "security",
+              "wpa3",
+              "is_guest",
+              "hidden",
+              "network",
+              "client_count"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_list_sites",
+      "title": "List sites (all consoles)",
+      "description": "List every site the API key can see across all consoles, with host_id (the console), site id, name, timezone and statistics. Use host_id and the site id in the other tools. Needs unifi:read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/$defs/SiteOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sites",
+          "count"
+        ],
+        "$defs": {
+          "SiteOut": {
+            "properties": {
+              "desc": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "host_id": {
+                "description": "The console (host) this site belongs to.",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "statistics": true,
+              "timezone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "host_id",
+              "name",
+              "desc",
+              "timezone",
+              "statistics"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_power_cycle_port",
+      "title": "Power-cycle PoE port",
+      "description": "WRITE (unifi:write). Power-cycle one PoE port on a switch (by switch MAC and port) on an explicit host_id and site_id; the powered device reboots. Disabled unless UNIFI_WRITES_ENABLED=true. Needs confirm: true (or dry_run: true); audited and rate limited.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "default": false,
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "host_id": {
+            "description": "Console id from unifi_list_hosts (required, no default).",
+            "type": "string"
+          },
+          "mac": {
+            "description": "MAC address of the switch.",
+            "type": "string"
+          },
+          "port": {
+            "description": "Port number as printed on the switch (1 to 48).",
+            "maximum": 48,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites (required, no default).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_id",
+          "site_id",
+          "mac",
+          "port"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "True when nothing was changed (a preview).",
+            "type": "boolean"
+          },
+          "host_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "plan": {
+            "description": "The policy that would be, or was, created or the policies removed."
+          },
+          "site_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "host_id",
+          "site_id",
+          "dry_run",
+          "action",
+          "detail",
+          "plan"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "unifi_restart_device",
+      "title": "Restart device",
+      "description": "WRITE (unifi:write). Restart one UniFi device by MAC on an explicit host_id and site_id; it drops for about a minute. Disabled unless the server has UNIFI_WRITES_ENABLED=true. Needs confirm: true (or dry_run: true to preview); audited and rate limited. Confirm with the user first, naming the device.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "default": false,
+            "description": "Must be true for the restart to run.",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Preview only: resolve the device and change nothing.",
+            "type": "boolean"
+          },
+          "host_id": {
+            "description": "Console id from unifi_list_hosts (required, no default).",
+            "type": "string"
+          },
+          "mac": {
+            "description": "MAC address of the device, e.g. \"02:00:00:aa:00:01\".",
+            "type": "string"
+          },
+          "site_id": {
+            "description": "Site id from unifi_list_sites (required, no default).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_id",
+          "site_id",
+          "mac"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "True when nothing was changed (a preview).",
+            "type": "boolean"
+          },
+          "host_id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "plan": {
+            "description": "The policy that would be, or was, created or the policies removed."
+          },
+          "site_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "host_id",
+          "site_id",
+          "dry_run",
+          "action",
+          "detail",
+          "plan"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    }
+  ]
+}
+Schema portability: 1 error, 36 warnings across 13 tools. Re-run with --strict for details.
+[exit 0]

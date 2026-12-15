@@ -1,0 +1,47 @@
+# UniFi poller: samples the network, records history, alerts on transitions.
+# Install the binary at /usr/local/bin/unifi-poller, the env file at /etc/unifi/unifi.env
+# and the API key as /etc/unifi/secrets/unifi-api-key (mode 0600, root).
+#   useradd --system --no-create-home --shell /usr/sbin/nologin unifi
+[Unit]
+Description=UniFi poller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=unifi
+Group=unifi
+EnvironmentFile=/etc/unifi/unifi.env
+LoadCredential=unifi-api-key:/etc/unifi/secrets/unifi-api-key
+Environment=UNIFI_API_KEY_FILE=%d/unifi-api-key
+StateDirectory=unifi
+Environment=DATA_DIR=/var/lib/unifi
+ExecStart=/usr/local/bin/unifi-poller
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_list_clients
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "Several consoles are linked: pass host_id. Choices: console-a (Home), console-b (Office)."
+    }
+  ],
+  "isError": true
+}
+{"error":{"code":"tool_is_error","message":"Tool 'unifi_list_clients' returned isError:true."}}
+[exit 5]

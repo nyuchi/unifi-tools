@@ -1,0 +1,51 @@
+[package]
+name = "unifi-mcp"
+description = "Remote MCP server for the UniFi Network Integration API (read tools, gated and audited firewall-binding and device actions)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "unifi_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "unifi-mcp"
+path = "src/main.rs"
+
+[dependencies]
+tower-http.workspace = true
+unifi-client.workspace = true
+bundu-access-jwt.workspace = true
+bundu-static-tokens.workspace = true
+# The official MCP Rust SDK. Pinned exactly: the 3.x line moves quickly.
+rmcp = { version = "=3.12.0", default-features = false, features = [
+  "server",
+  "macros",
+  "transport-streamable-http-server",
+] }
+axum.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+reqwest.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+bundu-static-tokens.workspace = true
+rmcp = { version = "=3.12.0", default-features = false, features = [
+  "server",
+  "macros",
+  "client",
+  "transport-streamable-http-server",
+  "transport-streamable-http-client-reqwest",
+] }
+jsonwebtoken.workspace = true
+rsa = "0.10"
+rand = "0.10"

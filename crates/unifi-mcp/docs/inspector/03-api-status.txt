@@ -1,0 +1,22 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_api_status
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"base_url\":\"http://127.0.0.1:51482\",\"device_count\":8,\"host_count\":2,\"latency_ms\":0,\"ok\":true,\"online_devices\":6,\"site_count\":4,\"writes_enabled\":true}"
+    }
+  ],
+  "structuredContent": {
+    "base_url": "http://127.0.0.1:51482",
+    "device_count": 8,
+    "host_count": 2,
+    "latency_ms": 0,
+    "ok": true,
+    "online_devices": 6,
+    "site_count": 4,
+    "writes_enabled": true
+  },
+  "isError": false
+}
+[exit 0]

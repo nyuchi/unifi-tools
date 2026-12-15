@@ -1,0 +1,29 @@
+Validating plugin manifest: <repo>/plugin/.claude-plugin/plugin.json
+
+Provides:
+
+  ❯ mcpServers: unifi http http://127.0.0.1:4311/mcp
+  ❯ skills: unifi:unifi-firewall-bindings
+  ❯ skills: unifi:unifi-multi-site
+  ❯ skills: unifi:unifi-network-overview
+  ❯ skills: unifi:unifi-safe-writes
+  ❯ skills: unifi:unifi-security-review
+  ❯ skills: unifi:unifi-troubleshoot-client
+
+Hosts: 127.0.0.1:4311
+Hosts not read for: skills (6)
+
+Plugin directory checks for <repo>/plugin. The plugin directory is the catalog that plugins are submitted to; this is a subset of what it runs.
+
+About these checks:
+
+  ❯ The repository root was taken to be <repo>, the nearest parent folder with a .git folder or file. README.md was taken from it, because this plugin folder has none of its own. For a plugin submitted from a git repository, the repository root is the top folder of that repository, with only what is committed there, so check that the folder named above is that top folder.
+
+✔ These checks found nothing to report
+
+The directory also runs a safety scan and a policy review that this command does not.
+
+✔ Validation passed
+Validating marketplace manifest: <repo>/.claude-plugin/marketplace.json
+
+✔ Validation passed

@@ -1,0 +1,60 @@
+{
+  "unifi": {
+    "mode": "cloud",
+    "cloudUrl": "https://api.ui.com",
+    "consoleName": "Example Console",
+    "siteName": "Default",
+    "legacySite": "default",
+    "baseUrl": "https://console.example.org",
+    "timeoutMs": 30000
+  },
+  "monitoring": {
+    "zoneName": "Monitoring",
+    "networkName": "Monitoring",
+    "vlanId": 30,
+    "subnet": "192.0.2.0/24",
+    "bindingPrefix": "mon: "
+  },
+  "collector": {
+    "ipfix": { "host": "192.0.2.10", "port": 2055 },
+    "syslog": { "host": "192.0.2.12", "port": 514 }
+  },
+  "snmp": {
+    "username": "monitor"
+  },
+  "netflow": {
+    "networkNames": [],
+    "refreshRate": 20,
+    "exportFrequency": 5
+  },
+  "expect": {
+    "tcpEstablishedTimeout": 86400
+  },
+  "bindings": [
+    {
+      "src": "198.51.100.1",
+      "dst": "192.0.2.10",
+      "ports": "2055",
+      "proto": "udp"
+    },
+    {
+      "src": "198.51.100.1",
+      "dst": "192.0.2.12",
+      "ports": "514",
+      "proto": "udp"
+    },
+    {
+      "src": "192.0.2.10",
+      "dst": "198.51.100.1",
+      "ports": "161",
+      "proto": "udp"
+    },
+    {
+      "src": "203.0.113.20",
+      "dst": "192.0.2.10",
+      "ports": "19999",
+      "proto": "tcp",
+      "label": "agent stream 203.0.113.20"
+    }
+  ]
+}

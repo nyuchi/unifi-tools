@@ -1,0 +1,47 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_list_dhcp --tool-arg host_id=console-b --tool-arg site_id=site-b2
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"fixed_ip_count\":1,\"fixed_ip_total\":1,\"fixed_ips\":[{\"fixed_ip\":\"10.99.31.60\",\"mac\":\"02:00:42:32:00:60\",\"name\":\"B2-printer\",\"network\":\"B2_Workloads\"}],\"has_more\":false,\"next_offset\":null,\"offset\":0,\"scopes\":[{\"dhcp_enabled\":true,\"lease_seconds\":86400,\"network\":\"B2_Workloads\",\"range_start\":\"10.99.31.100\",\"range_stop\":\"10.99.31.199\",\"subnet\":\"10.99.31.1/24\",\"vlan\":31},{\"dhcp_enabled\":false,\"lease_seconds\":null,\"network\":\"B2_Apps\",\"range_start\":null,\"range_stop\":null,\"subnet\":\"10.99.41.1/24\",\"vlan\":41}]}"
+    }
+  ],
+  "structuredContent": {
+    "fixed_ip_count": 1,
+    "fixed_ip_total": 1,
+    "fixed_ips": [
+      {
+        "fixed_ip": "10.99.31.60",
+        "mac": "02:00:42:32:00:60",
+        "name": "B2-printer",
+        "network": "B2_Workloads"
+      }
+    ],
+    "has_more": false,
+    "next_offset": null,
+    "offset": 0,
+    "scopes": [
+      {
+        "dhcp_enabled": true,
+        "lease_seconds": 86400,
+        "network": "B2_Workloads",
+        "range_start": "10.99.31.100",
+        "range_stop": "10.99.31.199",
+        "subnet": "10.99.31.1/24",
+        "vlan": 31
+      },
+      {
+        "dhcp_enabled": false,
+        "lease_seconds": null,
+        "network": "B2_Apps",
+        "range_start": null,
+        "range_stop": null,
+        "subnet": "10.99.41.1/24",
+        "vlan": 41
+      }
+    ]
+  },
+  "isError": false
+}
+[exit 0]

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "unifi": {
+      "type": "http",
+      "url": "http://127.0.0.1:4311/mcp",
+      "headers": { "Authorization": "Bearer ${UNIFI_MCP_TOKEN}" }
+    }
+  }
+}

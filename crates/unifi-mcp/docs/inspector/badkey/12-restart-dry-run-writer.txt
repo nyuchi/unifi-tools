@@ -1,0 +1,13 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51692/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_restart_device --tool-arg host_id=console-a --tool-arg site_id=site-a1 --tool-arg mac=02:00:41:31:00:01 --tool-arg dry_run=true
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "upstream key rejected: UniFi answered HTTP 401 for the API key. The key is revoked, expired or lacks access; rotate it at unifi.ui.com (Settings > API Keys), replace the key file and restart the service."
+    }
+  ],
+  "isError": true
+}
+{"error":{"code":"tool_is_error","message":"Tool 'unifi_restart_device' returned isError:true."}}
+[exit 5]

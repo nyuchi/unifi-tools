@@ -1,0 +1,31 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_list_hosts
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"count\":2,\"hosts\":[{\"controllers\":[],\"id\":\"console-a\",\"ip\":\"203.0.113.5\",\"last_connection_state_change\":null,\"name\":\"Home\"},{\"controllers\":[],\"id\":\"console-b\",\"ip\":\"203.0.113.5\",\"last_connection_state_change\":null,\"name\":\"Office\"}]}"
+    }
+  ],
+  "structuredContent": {
+    "count": 2,
+    "hosts": [
+      {
+        "controllers": [],
+        "id": "console-a",
+        "ip": "203.0.113.5",
+        "last_connection_state_change": null,
+        "name": "Home"
+      },
+      {
+        "controllers": [],
+        "id": "console-b",
+        "ip": "203.0.113.5",
+        "last_connection_state_change": null,
+        "name": "Office"
+      }
+    ]
+  },
+  "isError": false
+}
+[exit 0]

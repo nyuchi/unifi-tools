@@ -1,0 +1,17 @@
+UniFi
+Copyright 2026 Bryan Fawcett
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Portions of this work are derived from "unifi-monitoring", an Apache-2.0
+licensed toolkit that prepares a UniFi Network site for monitoring (managed
+firewall bindings, acceptance checks, SNMPv3, IPFIX and syslog settings):
+
+    unifi-monitoring
+    Copyright 2026 Nyuchi
+
+Its history is preserved in this repository (see the merge commit that adds
+legacy/unifi-monitoring, and the Rust port in crates/unifi-monitoring).
+
+Not affiliated with, endorsed by or sponsored by Ubiquiti Inc. UniFi is a
+trademark of Ubiquiti Inc.

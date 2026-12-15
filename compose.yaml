@@ -1,0 +1,81 @@
+# docker compose up -d      (or: podman compose up -d)
+# Before the first start:
+#   mkdir -p secrets && printf '%s' 'YOUR-SITE-MANAGER-API-KEY' > secrets/unifi_api_key
+#   docker run --rm ghcr.io/OWNER/REPO unifi-ops token new read laptop   # prints a token and its file line
+#   put the file line in secrets/mcp_tokens (and secrets/dashboard_tokens), keep the token in your client
+# Everything is read-only, capability-free and published on 127.0.0.1 only.
+x-hardened: &hardened
+  image: ${UNIFI_IMAGE:-ghcr.io/nyuchi/unifi-tools:latest}
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=16m,mode=1777"]
+  user: "65532:65532"
+
+services:
+  mcp:
+    <<: *hardened
+    command: []
+    environment:
+      LISTEN_ADDR: 0.0.0.0:4311
+      UNIFI_API_KEY_FILE: /run/secrets/unifi_api_key
+      MCP_BEARER_TOKENS_FILE: /run/secrets/mcp_tokens
+      MCP_RESOURCE_URL: http://127.0.0.1:4311/mcp
+      UNIFI_WRITES_ENABLED: "false"
+      RUST_LOG: info
+    secrets: [unifi_api_key, mcp_tokens]
+    ports: ["127.0.0.1:4311:4311"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/unifi-ops", "healthcheck", "http://127.0.0.1:4311/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  poller:
+    <<: *hardened
+    entrypoint: ["/usr/local/bin/unifi-poller"]
+    environment:
+      UNIFI_API_KEY_FILE: /run/secrets/unifi_api_key
+      DATA_DIR: /data
+      POLL_SECONDS: "30"
+      METRICS_LISTEN_ADDR: 0.0.0.0:9100
+    secrets: [unifi_api_key]
+    volumes: ["history:/data"]
+    ports: ["127.0.0.1:9100:9100"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/unifi-ops", "healthcheck", "http://127.0.0.1:9100/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  dashboard:
+    <<: *hardened
+    entrypoint: ["/usr/local/bin/unifi-dashboard"]
+    environment:
+      DASHBOARD_HOST: 0.0.0.0
+      DASHBOARD_PORT: "4310"
+      DASHBOARD_ALLOWED_HOSTS: localhost,127.0.0.1
+      DASHBOARD_BEARER_TOKENS_FILE: /run/secrets/dashboard_tokens
+      UNIFI_API_KEY_FILE: /run/secrets/unifi_api_key
+      DATA_DIR: /data
+    secrets: [unifi_api_key, dashboard_tokens]
+    volumes: ["history:/data:ro"]
+    ports: ["127.0.0.1:4310:4310"]
+    depends_on: [poller]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/unifi-ops", "healthcheck", "http://127.0.0.1:4310/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+secrets:
+  unifi_api_key:
+    file: ./secrets/unifi_api_key
+  mcp_tokens:
+    file: ./secrets/mcp_tokens
+  dashboard_tokens:
+    file: ./secrets/dashboard_tokens
+
+volumes:
+  history:

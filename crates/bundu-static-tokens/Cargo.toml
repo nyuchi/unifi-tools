@@ -1,0 +1,14 @@
+[package]
+name = "bundu-static-tokens"
+description = "Static bearer tokens for LAN and home use: stored as SHA-256 hashes with a tier per token, constant-time comparison"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+readme = "README.md"
+
+# Self-contained on purpose: no dependency on any other crate of the workspace.
+[dependencies]
+sha2 = "0.10"
+rand = "0.10"

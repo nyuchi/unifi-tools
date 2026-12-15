@@ -1,0 +1,65 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_list_sites
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"count\":4,\"sites\":[{\"desc\":\"Default\",\"host_id\":\"console-a\",\"id\":\"site-a1\",\"name\":\"default\",\"statistics\":{\"counts\":{\"totalDevice\":2}},\"timezone\":\"UTC\"},{\"desc\":\"Cabin\",\"host_id\":\"console-a\",\"id\":\"site-a2\",\"name\":\"cabin\",\"statistics\":{\"counts\":{\"totalDevice\":2}},\"timezone\":\"UTC\"},{\"desc\":\"HQ\",\"host_id\":\"console-b\",\"id\":\"site-b1\",\"name\":\"default\",\"statistics\":{\"counts\":{\"totalDevice\":2}},\"timezone\":\"UTC\"},{\"desc\":\"Annex\",\"host_id\":\"console-b\",\"id\":\"site-b2\",\"name\":\"annex\",\"statistics\":{\"counts\":{\"totalDevice\":2}},\"timezone\":\"UTC\"}]}"
+    }
+  ],
+  "structuredContent": {
+    "count": 4,
+    "sites": [
+      {
+        "desc": "Default",
+        "host_id": "console-a",
+        "id": "site-a1",
+        "name": "default",
+        "statistics": {
+          "counts": {
+            "totalDevice": 2
+          }
+        },
+        "timezone": "UTC"
+      },
+      {
+        "desc": "Cabin",
+        "host_id": "console-a",
+        "id": "site-a2",
+        "name": "cabin",
+        "statistics": {
+          "counts": {
+            "totalDevice": 2
+          }
+        },
+        "timezone": "UTC"
+      },
+      {
+        "desc": "HQ",
+        "host_id": "console-b",
+        "id": "site-b1",
+        "name": "default",
+        "statistics": {
+          "counts": {
+            "totalDevice": 2
+          }
+        },
+        "timezone": "UTC"
+      },
+      {
+        "desc": "Annex",
+        "host_id": "console-b",
+        "id": "site-b2",
+        "name": "annex",
+        "statistics": {
+          "counts": {
+            "totalDevice": 2
+          }
+        },
+        "timezone": "UTC"
+      }
+    ]
+  },
+  "isError": false
+}
+[exit 0]

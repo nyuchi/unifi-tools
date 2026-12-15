@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.nyuchi/unifi-tools",
+  "title": "UniFi",
+  "description": "Remote MCP server for UniFi consoles through the Site Manager cloud API: read tools, and gated, audited write tools. Not affiliated with Ubiquiti.",
+  "version": "0.1.0",
+  "repository": { "url": "https://github.com/nyuchi/unifi-tools", "source": "github" },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/nyuchi/unifi-tools:0.1.0",
+      "transport": { "type": "streamable-http", "url": "http://127.0.0.1:4311/mcp" },
+      "environmentVariables": [
+        { "name": "UNIFI_API_KEY_FILE", "description": "Path of a file holding the Site Manager API key (create one at unifi.ui.com, Settings, API Keys).", "isRequired": true },
+        { "name": "MCP_BEARER_TOKENS_FILE", "description": "File of SHA-256 hashed bearer tokens with a tier each (or set ACCESS_* / OIDC_* for an identity provider).", "isRequired": true },
+        { "name": "UNIFI_WRITES_ENABLED", "description": "Writes stay off unless this is exactly true.", "default": "false" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "unifi-history"
+description = "History model, on-disk store, bucketing, TCP probes and threat summaries shared by the poller and the dashboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+unifi-client.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true

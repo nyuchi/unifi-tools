@@ -1,0 +1,90 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_firewall_binding_add --tool-arg host_id=console-a --tool-arg site_id=site-a1 --tool-arg client_ip=10.99.20.10 --tool-arg server_ip=10.99.10.12 --tool-arg ports=[22,4310] --tool-arg dry_run=true
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"action\":\"CREATE_BINDING\",\"detail\":\"Would bind Apps 10.99.20.10 -> Workloads 10.99.10.12 ports 22,4310 as \\\"bind: 10.99.20.10 -> 10.99.10.12:22,4310\\\".\",\"dry_run\":true,\"host_id\":\"console-a\",\"ok\":true,\"plan\":{\"from_zone\":\"Apps\",\"name\":\"bind: 10.99.20.10 -> 10.99.10.12:22,4310\",\"policy\":{\"action\":{\"allowReturnTraffic\":true,\"type\":\"ALLOW\"},\"description\":\"managed: service-binding\",\"destination\":{\"trafficFilter\":{\"ipAddressFilter\":{\"items\":[{\"type\":\"IP_ADDRESS\",\"value\":\"10.99.10.12\"}],\"matchOpposite\":false,\"type\":\"IP_ADDRESSES\"},\"portFilter\":{\"items\":[{\"type\":\"PORT_NUMBER\",\"value\":22},{\"type\":\"PORT_NUMBER\",\"value\":4310}],\"matchOpposite\":false,\"type\":\"PORTS\"},\"type\":\"IP_ADDRESS\"},\"zoneId\":\"z-a1-wl\"},\"enabled\":true,\"ipProtocolScope\":{\"ipVersion\":\"IPV4\",\"protocolFilter\":{\"preset\":{\"name\":\"TCP_UDP\"},\"type\":\"PRESET\"}},\"loggingEnabled\":true,\"name\":\"bind: 10.99.20.10 -> 10.99.10.12:22,4310\",\"source\":{\"trafficFilter\":{\"ipAddressFilter\":{\"items\":[{\"type\":\"IP_ADDRESS\",\"value\":\"10.99.20.10\"}],\"matchOpposite\":false,\"type\":\"IP_ADDRESSES\"},\"type\":\"IP_ADDRESS\"},\"zoneId\":\"z-a1-ap\"}},\"to_zone\":\"Workloads\"},\"site_id\":\"site-a1\"}"
+    }
+  ],
+  "structuredContent": {
+    "action": "CREATE_BINDING",
+    "detail": "Would bind Apps 10.99.20.10 -> Workloads 10.99.10.12 ports 22,4310 as \"bind: 10.99.20.10 -> 10.99.10.12:22,4310\".",
+    "dry_run": true,
+    "host_id": "console-a",
+    "ok": true,
+    "plan": {
+      "from_zone": "Apps",
+      "name": "bind: 10.99.20.10 -> 10.99.10.12:22,4310",
+      "policy": {
+        "action": {
+          "allowReturnTraffic": true,
+          "type": "ALLOW"
+        },
+        "description": "managed: service-binding",
+        "destination": {
+          "trafficFilter": {
+            "ipAddressFilter": {
+              "items": [
+                {
+                  "type": "IP_ADDRESS",
+                  "value": "10.99.10.12"
+                }
+              ],
+              "matchOpposite": false,
+              "type": "IP_ADDRESSES"
+            },
+            "portFilter": {
+              "items": [
+                {
+                  "type": "PORT_NUMBER",
+                  "value": 22
+                },
+                {
+                  "type": "PORT_NUMBER",
+                  "value": 4310
+                }
+              ],
+              "matchOpposite": false,
+              "type": "PORTS"
+            },
+            "type": "IP_ADDRESS"
+          },
+          "zoneId": "z-a1-wl"
+        },
+        "enabled": true,
+        "ipProtocolScope": {
+          "ipVersion": "IPV4",
+          "protocolFilter": {
+            "preset": {
+              "name": "TCP_UDP"
+            },
+            "type": "PRESET"
+          }
+        },
+        "loggingEnabled": true,
+        "name": "bind: 10.99.20.10 -> 10.99.10.12:22,4310",
+        "source": {
+          "trafficFilter": {
+            "ipAddressFilter": {
+              "items": [
+                {
+                  "type": "IP_ADDRESS",
+                  "value": "10.99.20.10"
+                }
+              ],
+              "matchOpposite": false,
+              "type": "IP_ADDRESSES"
+            },
+            "type": "IP_ADDRESS"
+          },
+          "zoneId": "z-a1-ap"
+        }
+      },
+      "to_zone": "Workloads"
+    },
+    "site_id": "site-a1"
+  },
+  "isError": false
+}
+[exit 0]

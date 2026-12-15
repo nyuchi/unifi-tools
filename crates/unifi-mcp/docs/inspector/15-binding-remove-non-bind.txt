@@ -1,0 +1,13 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_firewall_binding_remove --tool-arg host_id=console-a --tool-arg site_id=site-a1 --tool-arg label=A1 blocked from Gateway admin --tool-arg confirm=true
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "No binding named \"bind: A1 blocked from Gateway admin\". Use unifi_list_firewall_policies with bindings_only."
+    }
+  ],
+  "isError": true
+}
+{"error":{"code":"tool_is_error","message":"Tool 'unifi_firewall_binding_remove' returned isError:true."}}
+[exit 5]

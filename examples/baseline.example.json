@@ -1,0 +1,15 @@
+{
+  "vlans": [
+    { "zone": "Workloads", "name": "Workloads-Net", "vlan": 10, "base": "192.0.2" },
+    { "zone": "Apps", "name": "Apps-Net", "vlan": 20, "base": "198.51.100" }
+  ],
+  "policies": [
+    { "name": "Workloads to Gateway (DNS, DHCP, NTP)", "src": { "zone": "Workloads" }, "dst": { "zone": "Gateway", "ports": [53, 67, 123] }, "return": false, "ipv6": true, "proto": "TCP_UDP" },
+    { "name": "Workloads blocked from Gateway admin", "src": { "zone": "Workloads" }, "dst": { "zone": "Gateway" }, "block": true, "ipv6": true },
+    { "name": "Apps to Gateway (DNS, DHCP, NTP)", "src": { "zone": "Apps" }, "dst": { "zone": "Gateway", "ports": [53, 67, 123] }, "return": false, "ipv6": true, "proto": "TCP_UDP" },
+    { "name": "Apps blocked from Gateway admin", "src": { "zone": "Apps" }, "dst": { "zone": "Gateway" }, "block": true, "ipv6": true },
+    { "name": "Trusted to web proxy", "src": { "zone": "Trusted" }, "dst": { "zone": "Workloads", "ips": ["192.0.2.10"], "ports": [80, 443] }, "proto": "TCP_UDP" },
+    { "name": "Web proxy to apps host", "src": { "zone": "Workloads", "ips": ["192.0.2.10"] }, "dst": { "zone": "Apps", "ips": ["198.51.100.10"], "ports": [80, 8000] }, "proto": "TCP_UDP" },
+    { "name": "Admin host to Workloads", "src": { "zone": "Servers", "ips": ["203.0.113.4"] }, "dst": { "zone": "Workloads" } }
+  ]
+}

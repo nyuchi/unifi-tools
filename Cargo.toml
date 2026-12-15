@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/unifi-client",
+  "crates/bundu-access-jwt",
+  "crates/bundu-static-tokens",
+  "crates/unifi-mcp",
+  "crates/unifi-history",
+  "crates/unifi-monitoring",
+  "crates/unifi-poller",
+  "crates/unifi-ops",
+  "dashboard",
+
+
+
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# rustls on aws-lc-rs only. No openssl, no ring (deny.toml enforces it).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+webpki-roots = "1"
+jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "fs", "process"] }
+tokio-util = "0.7"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "form"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+schemars = "1"
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "json"] }
+
+tower-http = { version = "0.6", default-features = false, features = ["catch-panic"] }
+
+unifi-client = { path = "crates/unifi-client", version = "0.1.0" }
+bundu-access-jwt = { path = "crates/bundu-access-jwt", version = "0.1.0" }
+bundu-static-tokens = { path = "crates/bundu-static-tokens", version = "0.1.0" }
+unifi-history = { path = "crates/unifi-history", version = "0.1.0" }
+unifi-monitoring = { path = "crates/unifi-monitoring", version = "0.1.0" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# RSA key generation in the tests is slow without optimisation.
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3

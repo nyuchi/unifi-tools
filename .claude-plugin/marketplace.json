@@ -1,0 +1,14 @@
+{
+  "name": "unifi",
+  "owner": {
+    "name": "Bryan Fawcett"
+  },
+  "plugins": [
+    {
+      "name": "unifi",
+      "source": "./plugin",
+      "description": "Safe skills and an MCP connection for UniFi (Site Manager API): overview, troubleshooting, firewall bindings, security review, multi-site, safe writes."
+    }
+  ],
+  "description": "UniFi skills and MCP connection (Site Manager API), read-only by default."
+}

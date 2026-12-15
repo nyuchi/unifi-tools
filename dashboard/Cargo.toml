@@ -1,0 +1,36 @@
+[package]
+name = "unifi-dashboard"
+description = "The home-network dashboard: an Axum server rendering Mzizi components on the shared UniFi client and history store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "unifi_dashboard"
+path = "src/lib.rs"
+
+[[bin]]
+name = "unifi-dashboard"
+path = "src/main.rs"
+
+[dependencies]
+tower-http.workspace = true
+unifi-client.workspace = true
+bundu-access-jwt = { workspace = true, features = ["axum"] }
+bundu-static-tokens.workspace = true
+unifi-history.workspace = true
+# Mzizi Roots, the Dioxus-free server-rendered components (card, badge, alert, chart, progress).
+mzizi-roots = { version = "0.9", default-features = false }
+mzizi-tokens = "0.9"
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

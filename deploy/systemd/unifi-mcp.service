@@ -1,0 +1,66 @@
+# UniFi MCP: remote MCP server (Streamable HTTP) for UniFi consoles.
+#
+# Install the binary at /usr/local/bin/unifi-mcp, the environment file at
+# /etc/unifi-mcp/unifi-mcp.env (values, no secrets) and the UniFi API key as
+# one file, /etc/unifi-mcp/secrets/unifi-api-key (mode 0600, owned by root).
+# systemd hands the key over as a credential (LoadCredential), so the service
+# user needs no read access to /etc/unifi-mcp/secrets.
+#
+# A static user is used (not DynamicUser) because it works in an unprivileged
+# container without the nesting feature. Create it once:
+#   useradd --system --no-create-home --shell /usr/sbin/nologin unifi-mcp
+[Unit]
+Description=UniFi MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=unifi-mcp
+Group=unifi-mcp
+EnvironmentFile=/etc/unifi-mcp/unifi-mcp.env
+
+# The API key, as a credential. %d is this unit's credentials directory.
+LoadCredential=unifi-api-key:/etc/unifi-mcp/secrets/unifi-api-key
+Environment=UNIFI_API_KEY_FILE=%d/unifi-api-key
+
+# The audit log lives in /var/lib/unifi-mcp (writable; everything else is read-only).
+StateDirectory=unifi-mcp
+StateDirectoryMode=0700
+Environment=UNIFI_AUDIT_FILE=/var/lib/unifi-mcp/audit.jsonl
+
+ExecStart=/usr/local/bin/unifi-mcp
+Restart=on-failure
+RestartSec=5
+
+# Hardening. Everything below works in an unprivileged container; if one line fails
+# there ("Failed to set up namespacing"), comment out that line and note it.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

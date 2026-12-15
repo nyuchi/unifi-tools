@@ -1,0 +1,50 @@
+<evaluation>
+  <!--
+    Ten read-only questions for the UniFi MCP, answerable only by calling its
+    tools. They are written against the fake UniFi in tests/common/mock_unifi.rs
+    (two consoles, two sites each); tests/eval.rs proves every answer against it.
+    Each answer is a single value that can be compared by string match.
+    Fixture: console "Home" has sites "Default" and "Cabin"; console "Office"
+    has sites "HQ" and "Annex".
+  -->
+  <qa_pair>
+    <question>How many UniFi consoles can the configured API key see?</question>
+    <answer>2</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>How many sites are there in total across all of those consoles?</question>
+    <answer>4</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Exactly one console has devices that are offline. What is that console's name?</question>
+    <answer>Office</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Across every console, how many devices are currently online?</question>
+    <answer>6</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>On the Home console, in the site named Default, which VLAN id are the connected clients on?</question>
+    <answer>20</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>On the Office console, in the site named HQ, how many wireless networks are marked as guest networks?</question>
+    <answer>1</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>On the Home console, in the site named Default, the port forward named "A1 web" sends traffic to which internal IP address?</question>
+    <answer>10.99.10.11</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>On the Home console, in the site named Default, how many firewall policies are service bindings (name starting with "bind: ")?</question>
+    <answer>1</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>On the Office console, in the site named Annex, what fixed IP address is reserved for the printer?</question>
+    <answer>10.99.31.60</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>On the Office console, in the site named HQ, what is the first address of the DHCP range of the network named B1_Workloads?</question>
+    <answer>10.99.11.100</answer>
+  </qa_pair>
+</evaluation>

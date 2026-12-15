@@ -1,0 +1,21 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_restart_device --tool-arg host_id=console-a --tool-arg site_id=site-a1 --tool-arg mac=02:00:41:31:00:01 --tool-arg dry_run=true
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"action\":\"RESTART\",\"detail\":\"A1-Switch would restart (about a minute of downtime for everything through it).\",\"dry_run\":true,\"host_id\":\"console-a\",\"ok\":true,\"plan\":null,\"site_id\":\"site-a1\"}"
+    }
+  ],
+  "structuredContent": {
+    "action": "RESTART",
+    "detail": "A1-Switch would restart (about a minute of downtime for everything through it).",
+    "dry_run": true,
+    "host_id": "console-a",
+    "ok": true,
+    "plan": null,
+    "site_id": "site-a1"
+  },
+  "isError": false
+}
+[exit 0]

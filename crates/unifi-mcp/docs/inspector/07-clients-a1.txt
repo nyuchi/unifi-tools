@@ -1,0 +1,43 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_list_clients --tool-arg host_id=console-a --tool-arg site_id=site-a1
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"clients\":[{\"access\":\"DEFAULT\",\"connected_at\":\"2026-12-01T08:00:00Z\",\"id\":\"c-a1-1\",\"ip\":\"10.99.20.50\",\"mac\":\"02:00:41:31:00:50\",\"name\":\"A1-laptop\",\"network\":\"A1_Apps\",\"type\":\"WIRELESS\",\"vlan\":20},{\"access\":\"GUEST\",\"connected_at\":\"2026-12-02T09:00:00Z\",\"id\":\"c-a1-2\",\"ip\":\"10.99.20.51\",\"mac\":\"02:00:41:31:00:51\",\"name\":\"A1-visitor-ipad\",\"network\":\"A1_Apps\",\"type\":\"WIRELESS\",\"vlan\":20}],\"count\":2,\"has_more\":false,\"next_offset\":null,\"offset\":0,\"total\":2}"
+    }
+  ],
+  "structuredContent": {
+    "clients": [
+      {
+        "access": "DEFAULT",
+        "connected_at": "2026-12-01T08:00:00Z",
+        "id": "c-a1-1",
+        "ip": "10.99.20.50",
+        "mac": "02:00:41:31:00:50",
+        "name": "A1-laptop",
+        "network": "A1_Apps",
+        "type": "WIRELESS",
+        "vlan": 20
+      },
+      {
+        "access": "GUEST",
+        "connected_at": "2026-12-02T09:00:00Z",
+        "id": "c-a1-2",
+        "ip": "10.99.20.51",
+        "mac": "02:00:41:31:00:51",
+        "name": "A1-visitor-ipad",
+        "network": "A1_Apps",
+        "type": "WIRELESS",
+        "vlan": 20
+      }
+    ],
+    "count": 2,
+    "has_more": false,
+    "next_offset": null,
+    "offset": 0,
+    "total": 2
+  },
+  "isError": false
+}
+[exit 0]

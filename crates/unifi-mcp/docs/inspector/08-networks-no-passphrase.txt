@@ -1,0 +1,82 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_list_networks --tool-arg host_id=console-a --tool-arg site_id=site-a1
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"networks\":[{\"client_count\":0,\"dhcp\":true,\"enabled\":true,\"id\":\"ln-a1-wl\",\"name\":\"A1_Workloads\",\"purpose\":\"corporate\",\"subnet\":\"10.99.10.1/24\",\"vlan\":10},{\"client_count\":2,\"dhcp\":false,\"enabled\":true,\"id\":\"ln-a1-ap\",\"name\":\"A1_Apps\",\"purpose\":\"corporate\",\"subnet\":\"10.99.20.1/24\",\"vlan\":20},{\"client_count\":0,\"dhcp\":false,\"enabled\":true,\"id\":\"ln-a1-wan\",\"name\":\"WAN\",\"purpose\":\"wan\",\"subnet\":\"\",\"vlan\":null}],\"port_forwards\":[{\"dst_port\":\"443\",\"enabled\":true,\"forward_port\":\"443\",\"forward_to\":\"10.99.10.11\",\"id\":\"pf-a1\",\"name\":\"A1 web\",\"proto\":\"tcp\"}],\"truncated\":false,\"wlans\":[{\"client_count\":1,\"enabled\":true,\"hidden\":false,\"id\":\"w-a1-1\",\"is_guest\":false,\"name\":\"A1-Home\",\"network\":\"A1_Apps\",\"security\":\"wpapsk\",\"wpa3\":true},{\"client_count\":1,\"enabled\":true,\"hidden\":false,\"id\":\"w-a1-2\",\"is_guest\":true,\"name\":\"A1-Guest\",\"network\":\"A1_Apps\",\"security\":\"wpapsk\",\"wpa3\":false}]}"
+    }
+  ],
+  "structuredContent": {
+    "networks": [
+      {
+        "client_count": 0,
+        "dhcp": true,
+        "enabled": true,
+        "id": "ln-a1-wl",
+        "name": "A1_Workloads",
+        "purpose": "corporate",
+        "subnet": "10.99.10.1/24",
+        "vlan": 10
+      },
+      {
+        "client_count": 2,
+        "dhcp": false,
+        "enabled": true,
+        "id": "ln-a1-ap",
+        "name": "A1_Apps",
+        "purpose": "corporate",
+        "subnet": "10.99.20.1/24",
+        "vlan": 20
+      },
+      {
+        "client_count": 0,
+        "dhcp": false,
+        "enabled": true,
+        "id": "ln-a1-wan",
+        "name": "WAN",
+        "purpose": "wan",
+        "subnet": "",
+        "vlan": null
+      }
+    ],
+    "port_forwards": [
+      {
+        "dst_port": "443",
+        "enabled": true,
+        "forward_port": "443",
+        "forward_to": "10.99.10.11",
+        "id": "pf-a1",
+        "name": "A1 web",
+        "proto": "tcp"
+      }
+    ],
+    "truncated": false,
+    "wlans": [
+      {
+        "client_count": 1,
+        "enabled": true,
+        "hidden": false,
+        "id": "w-a1-1",
+        "is_guest": false,
+        "name": "A1-Home",
+        "network": "A1_Apps",
+        "security": "wpapsk",
+        "wpa3": true
+      },
+      {
+        "client_count": 1,
+        "enabled": true,
+        "hidden": false,
+        "id": "w-a1-2",
+        "is_guest": true,
+        "name": "A1-Guest",
+        "network": "A1_Apps",
+        "security": "wpapsk",
+        "wpa3": false
+      }
+    ]
+  },
+  "isError": false
+}
+[exit 0]

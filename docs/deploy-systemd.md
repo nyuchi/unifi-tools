@@ -1,0 +1,19 @@
+# Bare binaries under systemd
+
+Static musl binaries are attached to each GitHub release (`unifi-mcp`, `unifi-poller`, `unifi-dashboard`, `unifi-ops`, plus `SHA256SUMS`). Verify the checksum, install them in `/usr/local/bin`, and use the hardened units in `deploy/systemd/`:
+
+```sh
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin unifi-mcp
+sudo install -d -m 0750 /etc/unifi-mcp /etc/unifi-mcp/secrets
+sudo cp deploy/systemd/unifi-mcp.env.example /etc/unifi-mcp/unifi-mcp.env      # edit it
+sudo install -m 0600 your-api-key-file /etc/unifi-mcp/secrets/unifi-api-key
+unifi-ops token new read me   # put the printed line into /etc/unifi-mcp/tokens
+sudo cp deploy/systemd/unifi-mcp.service /etc/systemd/system/
+sudo systemctl enable --now unifi-mcp
+unifi-mcp --check --probe      # reads the config, tests the key with one read-only call
+curl -s http://127.0.0.1:4311/healthz
+```
+
+The units use `LoadCredential` for the key, `DynamicUser`-free static users (works in unprivileged containers), `ProtectSystem=strict`, an empty capability set and a system-call filter. If one hardening line fails in an unprivileged container, comment out that line and note it.
+
+Roll back by reinstalling the previous binary and `systemctl restart`. Writes off at once: `UNIFI_WRITES_ENABLED=false`.

@@ -1,0 +1,18 @@
+[package]
+name = "unifi-monitoring"
+description = "Prepare a UniFi Network site for monitoring: managed firewall bindings, acceptance checks, SNMPv3, IPFIX and syslog settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+unifi-client.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tokio.workspace = true

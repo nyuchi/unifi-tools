@@ -1,0 +1,39 @@
+[package]
+name = "bundu-access-jwt"
+description = "Cloudflare Access JWT verification: RS256 only, JWKS cache, strict URL policy, optional axum middleware. TLS and JWT crypto on aws-lc-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+readme = "README.md"
+
+# Self-contained on purpose: no dependency on any other crate of the workspace
+# it lives in, so it can be lifted into its own repository unchanged.
+[features]
+default = ["verify"]
+# The verifier, the JWKS cache and the Access configuration.
+verify = ["dep:jsonwebtoken", "dep:reqwest", "dep:tokio", "dep:serde_json", "dep:http", "dep:tracing"]
+# A ready-made axum middleware that puts the verified `Claims` into request extensions.
+axum = ["verify", "dep:axum"]
+
+[dependencies]
+url = "2"
+http = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+tracing = { version = "0.1", optional = true }
+jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider"], optional = true }
+tokio = { version = "1", features = ["sync"], optional = true }
+axum = { version = "0.8", default-features = false, features = ["tokio"], optional = true }
+
+[dev-dependencies]
+aws-lc-rs = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+rsa = "0.10"
+rand = "0.10"
+serde_json = "1"
+tower = { version = "0.5", features = ["util"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+http = "1"

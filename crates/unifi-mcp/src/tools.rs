@@ -1,0 +1,955 @@
+//! The tools: argument and output types, the permission/rate/confirm gates,
+//! and the logic that maps each tool onto the UniFi client.
+//!
+//! Reads need the read tier (every verified identity). The write tools need
+//! the write tier (firewall bindings: admin), `UNIFI_WRITES_ENABLED=true`,
+//! `confirm: true` (or `dry_run: true`, which changes nothing), and are
+//! rate limited and audited. Firewall changes only ever touch policies whose
+//! name starts with `bind: `.
+
+use std::net::Ipv4Addr;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::auth::{Caller, Tier};
+use crate::config::BIND_PREFIX;
+use crate::state::AppState;
+use crate::unifi::{
+    ClientOut, DeviceOut, DhcpScopeOut, FixedIpOut, Ids, NetworkOut, PolicyOut, PortForwardOut, Target, UpErr, WlanOut,
+    ZoneOut, is_private, norm_mac,
+};
+
+/// Largest serialized tool result, in bytes.
+const MAX_BYTES: usize = 90_000;
+
+/// (name, lowest tier that may call it, writes).
+pub const TOOLS: &[(&str, Tier, bool)] = &[
+    ("unifi_api_status", Tier::Read, false),
+    ("unifi_list_sites", Tier::Read, false),
+    ("unifi_list_hosts", Tier::Read, false),
+    ("unifi_list_devices", Tier::Read, false),
+    ("unifi_list_clients", Tier::Read, false),
+    ("unifi_list_networks", Tier::Read, false),
+    ("unifi_list_firewall_policies", Tier::Read, false),
+    ("unifi_list_firewall_zones", Tier::Read, false),
+    ("unifi_list_dhcp", Tier::Read, false),
+    ("unifi_restart_device", Tier::Write, true),
+    ("unifi_power_cycle_port", Tier::Write, true),
+    ("unifi_guest_access", Tier::Write, true),
+    ("unifi_firewall_binding_add", Tier::Admin, true),
+    ("unifi_firewall_binding_remove", Tier::Admin, true),
+];
+
+/// A refusal or failure, with a metrics label.
+#[derive(Debug, Clone)]
+pub struct Out {
+    pub text: String,
+    /// error, denied, blocked, no_key, key_rejected, rate_limited.
+    pub outcome: &'static str,
+}
+
+pub type ToolRes = Result<Value, Out>;
+
+fn refused(text: impl Into<String>, outcome: &'static str) -> Out {
+    Out {
+        text: text.into(),
+        outcome,
+    }
+}
+
+fn bad(text: impl Into<String>) -> Out {
+    refused(text, "error")
+}
+
+impl From<UpErr> for Out {
+    fn from(e: UpErr) -> Self {
+        Out {
+            outcome: e.outcome(),
+            text: e.to_string(),
+        }
+    }
+}
+
+fn to_value<T: Serialize>(t: &T) -> ToolRes {
+    let v = serde_json::to_value(t).map_err(|e| bad(format!("could not serialize the result: {e}")))?;
+    if v.to_string().len() > MAX_BYTES {
+        return Err(bad("The result is too large; lower limit or filter it."));
+    }
+    Ok(v)
+}
+
+// ---- gates ------------------------------------------------------------------
+
+fn tier_hint(t: Tier) -> &'static str {
+    match t {
+        Tier::Read => "unifi:read",
+        Tier::Write => "unifi:write (your email must be in UNIFI_WRITE_EMAILS or UNIFI_ADMIN_EMAILS on the server)",
+        Tier::Admin => "unifi:admin (your email must be in UNIFI_ADMIN_EMAILS on the server)",
+    }
+}
+
+/// Tier check. The refusal names the missing permission.
+pub fn require(_st: &AppState, c: &Caller, tool: &str, need: Tier) -> Result<(), Out> {
+    if c.has(need) {
+        return Ok(());
+    }
+    tracing::warn!(target: "audit", tool, who = %c.subject, need = need.name(), have = c.tier.name(), "tool refused: tier");
+    Err(refused(
+        format!(
+            "Refused: {tool} needs the {} permission. You hold {}.",
+            tier_hint(need),
+            c.tier.name()
+        ),
+        "denied",
+    ))
+}
+
+/// The gate of a read tool: tier, then the rate limit.
+pub fn read_gate(st: &AppState, c: &Caller, tool: &str) -> Result<(), Out> {
+    require(st, c, tool, Tier::Read)?;
+    if let Some(m) = st.limiter.check(&c.subject, false) {
+        return Err(refused(m, "rate_limited"));
+    }
+    Ok(())
+}
+
+/// The rest of a write's gate (after the tier check and argument validation).
+/// `dry_run` skips the writes switch, the write rate limit, `confirm` and the
+/// audit intent: it makes no change.
+pub async fn write_gate(
+    st: &AppState,
+    c: &Caller,
+    tool: &str,
+    dry_run: bool,
+    confirm: bool,
+    detail: &Value,
+) -> Result<(), Out> {
+    if let Some(m) = st.limiter.check(&c.subject, !dry_run) {
+        tracing::warn!(target: "audit", tool, who = %c.subject, "write refused: rate limit");
+        return Err(refused(m, "rate_limited"));
+    }
+    if dry_run {
+        return Ok(());
+    }
+    if !st.cfg.writes_enabled {
+        tracing::warn!(target: "audit", tool, who = %c.subject, "write refused: writes disabled");
+        return Err(refused(
+            "Blocked: UniFi MCP is in read-only mode (UNIFI_WRITES_ENABLED is not \"true\"). Use dry_run: true to preview.",
+            "blocked",
+        ));
+    }
+    if !confirm {
+        return Err(refused(
+            format!(
+                "Not run: {tool} changes the live network. Call again with confirm: true to proceed (or dry_run: true to preview)."
+            ),
+            "blocked",
+        ));
+    }
+    st.audit
+        .record(&c.subject, tool, "attempt", detail)
+        .await
+        .map_err(|e| refused(format!("Blocked: the write could not be audited ({e})."), "blocked"))
+}
+
+async fn audit_result(st: &AppState, c: &Caller, tool: &str, ok: bool, detail: &Value) {
+    let _ = st
+        .audit
+        .record(&c.subject, tool, if ok { "ok" } else { "failed" }, detail)
+        .await;
+}
+
+// ---- paging -------------------------------------------------------------------
+
+fn d50() -> u32 {
+    50
+}
+fn d100() -> u32 {
+    100
+}
+
+fn page<T: Clone>(all: &[T], limit: u32, offset: u32) -> (Vec<T>, usize, usize, bool, Option<usize>) {
+    let total = all.len();
+    let off = (offset as usize).min(total);
+    let rows: Vec<T> = all.iter().skip(off).take(limit as usize).cloned().collect();
+    let next = off + rows.len();
+    let more = total > next;
+    (rows.clone(), total, rows.len(), more, more.then_some(next))
+}
+
+async fn resolve(st: &AppState, host: &Option<String>, site: &Option<String>) -> Result<Ids, Out> {
+    let clean = |o: &Option<String>| {
+        o.as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    Ok(st
+        .unifi
+        .resolve(&Target {
+            host: clean(host),
+            site: clean(site),
+        })
+        .await?)
+}
+
+/// Writes never fall back to a default: both ids must be in the call.
+fn explicit(host: &str, site: &str) -> Result<(), Out> {
+    if host.trim().is_empty() || site.trim().is_empty() || !valid_id(host) || !valid_id(site) {
+        return Err(bad(
+            "Write tools need an explicit host_id and site_id (see unifi_list_hosts and unifi_list_sites); no defaults apply.",
+        ));
+    }
+    Ok(())
+}
+
+async fn resolve_explicit(st: &AppState, host: &str, site: &str) -> Result<Ids, Out> {
+    Ok(st
+        .unifi
+        .resolve(&Target {
+            host: Some(host.trim().to_string()),
+            site: Some(site.trim().to_string()),
+        })
+        .await?)
+}
+
+// ---- read tools -----------------------------------------------------------------
+
+#[derive(Serialize, JsonSchema)]
+pub struct StatusOut {
+    pub ok: bool,
+    pub base_url: String,
+    pub latency_ms: u64,
+    pub site_count: usize,
+    pub host_count: usize,
+    pub device_count: usize,
+    pub online_devices: usize,
+    pub writes_enabled: bool,
+}
+
+pub async fn status(st: &AppState) -> ToolRes {
+    let t = std::time::Instant::now();
+    let sites = st.unifi.sites().await?;
+    let latency_ms = t.elapsed().as_millis() as u64;
+    let hosts = st.unifi.hosts_raw().await?;
+    let groups = st.unifi.device_groups().await?;
+    let devs: Vec<&Value> = groups
+        .iter()
+        .flat_map(|g| g.get("devices").and_then(Value::as_array).into_iter().flatten())
+        .collect();
+    to_value(&StatusOut {
+        ok: true,
+        base_url: st.unifi.base_url().to_string(),
+        latency_ms,
+        site_count: sites.len(),
+        host_count: hosts.len(),
+        device_count: devs.len(),
+        online_devices: devs
+            .iter()
+            .filter(|d| d.get("status").and_then(Value::as_str) == Some("online"))
+            .count(),
+        writes_enabled: st.cfg.writes_enabled,
+    })
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SiteOut {
+    pub id: String,
+    /// The console (host) this site belongs to.
+    pub host_id: String,
+    pub name: String,
+    pub desc: Option<String>,
+    pub timezone: Option<String>,
+    pub statistics: Option<Value>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SitesOut {
+    pub sites: Vec<SiteOut>,
+    pub count: usize,
+}
+
+pub async fn sites(st: &AppState) -> ToolRes {
+    let rows = st.unifi.sites().await?;
+    let sites: Vec<SiteOut> = rows
+        .iter()
+        .take(200)
+        .map(|r| SiteOut {
+            id: r.get("siteId").and_then(Value::as_str).unwrap_or("").to_string(),
+            host_id: r.get("hostId").and_then(Value::as_str).unwrap_or("").to_string(),
+            name: r
+                .pointer("/meta/name")
+                .and_then(Value::as_str)
+                .unwrap_or("(unnamed)")
+                .to_string(),
+            desc: r.pointer("/meta/desc").and_then(Value::as_str).map(str::to_string),
+            timezone: r.pointer("/meta/timezone").and_then(Value::as_str).map(str::to_string),
+            statistics: r.get("statistics").cloned(),
+        })
+        .collect();
+    let count = sites.len();
+    to_value(&SitesOut { sites, count })
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct HostOut {
+    pub id: String,
+    pub name: String,
+    pub ip: Option<String>,
+    pub last_connection_state_change: Option<String>,
+    pub controllers: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct HostsOut {
+    pub hosts: Vec<HostOut>,
+    pub count: usize,
+}
+
+pub async fn hosts(st: &AppState) -> ToolRes {
+    let rows = st.unifi.hosts_raw().await?;
+    let mut names = std::collections::HashMap::new();
+    for g in st.unifi.device_groups().await? {
+        if let (Some(id), Some(n)) = (
+            g.get("hostId").and_then(Value::as_str),
+            g.get("hostName").and_then(Value::as_str),
+        ) {
+            names.insert(id.to_string(), n.to_string());
+        }
+    }
+    let t = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
+    let hosts: Vec<HostOut> = rows
+        .iter()
+        .take(200)
+        .map(|r| {
+            let id = t(r, "id").unwrap_or_default();
+            let controllers = r
+                .pointer("/userData/controllers")
+                .or_else(|| r.get("controllers"))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            HostOut {
+                name: t(r, "name")
+                    .or_else(|| t(r, "friendlyName"))
+                    .or_else(|| t(r, "shortname"))
+                    .or_else(|| names.get(&id).cloned())
+                    .unwrap_or_else(|| "(unnamed console)".into()),
+                ip: t(r, "ipAddress"),
+                last_connection_state_change: t(r, "lastConnectionStateChange"),
+                controllers,
+                id,
+            }
+        })
+        .collect();
+    let count = hosts.len();
+    to_value(&HostsOut { hosts, count })
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ProductLine {
+    #[default]
+    All,
+    /// Gateways, switches and access points.
+    Network,
+    /// Cameras.
+    Protect,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListDevicesArgs {
+    /// Only this console (host id from unifi_list_hosts). Default: every console.
+    pub host_id: Option<String>,
+    /// network = gateways/switches/APs, protect = cameras, all = everything.
+    #[serde(default)]
+    pub product_line: ProductLine,
+    /// Maximum devices to return (1 to 200, default 50).
+    #[serde(default = "d50")]
+    #[schemars(range(min = 1, max = 200))]
+    pub limit: u32,
+    /// Devices to skip, for paging.
+    #[serde(default)]
+    pub offset: u32,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DevicesOut {
+    pub devices: Vec<DeviceOut>,
+    pub total: usize,
+    pub count: usize,
+    pub offset: u32,
+    pub has_more: bool,
+    pub next_offset: Option<usize>,
+}
+
+pub async fn devices(st: &AppState, a: &ListDevicesArgs) -> ToolRes {
+    let all = st.unifi.devices(a.host_id.as_deref()).await?;
+    let filtered: Vec<DeviceOut> = all
+        .into_iter()
+        .filter(|d| match a.product_line {
+            ProductLine::All => true,
+            ProductLine::Network => d.product_line == "network",
+            ProductLine::Protect => d.product_line == "protect",
+        })
+        .collect();
+    let (devices, total, count, has_more, next_offset) = page(&filtered, a.limit.clamp(1, 200), a.offset);
+    to_value(&DevicesOut {
+        devices,
+        total,
+        count,
+        offset: a.offset,
+        has_more,
+        next_offset,
+    })
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PageArgs {
+    /// Console id from unifi_list_hosts. Optional when only one console exists.
+    pub host_id: Option<String>,
+    /// Site id from unifi_list_sites. Optional when the console has one site.
+    pub site_id: Option<String>,
+    /// Maximum rows to return (1 to 200, default 100).
+    #[serde(default = "d100")]
+    #[schemars(range(min = 1, max = 200))]
+    pub limit: u32,
+    /// Rows to skip, for paging.
+    #[serde(default)]
+    pub offset: u32,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ClientsOut {
+    pub clients: Vec<ClientOut>,
+    pub total: usize,
+    pub count: usize,
+    pub offset: u32,
+    pub has_more: bool,
+    pub next_offset: Option<usize>,
+}
+
+pub async fn clients(st: &AppState, a: &PageArgs) -> ToolRes {
+    let ids = resolve(st, &a.host_id, &a.site_id).await?;
+    let all = st.unifi.clients(&ids).await?;
+    let (clients, total, count, has_more, next_offset) = page(&all, a.limit.clamp(1, 200), a.offset);
+    to_value(&ClientsOut {
+        clients,
+        total,
+        count,
+        offset: a.offset,
+        has_more,
+        next_offset,
+    })
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct InventoryOut {
+    pub networks: Vec<NetworkOut>,
+    pub wlans: Vec<WlanOut>,
+    pub port_forwards: Vec<PortForwardOut>,
+    /// True when a list was cut at 200 rows.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TargetArgs {
+    /// Console id from unifi_list_hosts. Optional when only one console exists.
+    pub host_id: Option<String>,
+    /// Site id from unifi_list_sites. Optional when the console has one site.
+    pub site_id: Option<String>,
+}
+
+pub async fn networks(st: &AppState, a: &TargetArgs) -> ToolRes {
+    let ids = resolve(st, &a.host_id, &a.site_id).await?;
+    let (mut n, mut w, mut p) = st.unifi.inventory(&ids).await?;
+    let truncated = n.len() > 200 || w.len() > 200 || p.len() > 200;
+    n.truncate(200);
+    w.truncate(200);
+    p.truncate(200);
+    to_value(&InventoryOut {
+        networks: n,
+        wlans: w,
+        port_forwards: p,
+        truncated,
+    })
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ZonesOut {
+    pub zones: Vec<ZoneOut>,
+    pub count: usize,
+}
+
+pub async fn zones(st: &AppState, a: &TargetArgs) -> ToolRes {
+    let ids = resolve(st, &a.host_id, &a.site_id).await?;
+    let mut zones = st.unifi.zones(&ids).await?;
+    zones.truncate(200);
+    let count = zones.len();
+    to_value(&ZonesOut { zones, count })
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListPoliciesArgs {
+    /// Console id (optional when only one console exists).
+    pub host_id: Option<String>,
+    /// Site id (optional when the console has one site).
+    pub site_id: Option<String>,
+    /// Only the `bind: ` policies this server manages.
+    #[serde(default)]
+    pub bindings_only: bool,
+    /// Include system-defined (built-in) policies. Default false.
+    #[serde(default)]
+    pub include_system: bool,
+    /// Maximum rows to return (1 to 200, default 100).
+    #[serde(default = "d100")]
+    #[schemars(range(min = 1, max = 200))]
+    pub limit: u32,
+    #[serde(default)]
+    pub offset: u32,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct PoliciesOut {
+    pub policies: Vec<PolicyOut>,
+    pub total: usize,
+    pub count: usize,
+    pub offset: u32,
+    pub has_more: bool,
+    pub next_offset: Option<usize>,
+    /// Built-in policies left out (unless include_system).
+    pub system_policies_omitted: usize,
+}
+
+pub async fn policies(st: &AppState, a: &ListPoliciesArgs) -> ToolRes {
+    let ids = resolve(st, &a.host_id, &a.site_id).await?;
+    let all = st.unifi.policies(&ids).await?;
+    let omitted = if a.include_system {
+        0
+    } else {
+        all.iter().filter(|p| p.origin == "SYSTEM_DEFINED").count()
+    };
+    let mut rows: Vec<PolicyOut> = all
+        .into_iter()
+        .filter(|p| a.include_system || p.origin != "SYSTEM_DEFINED")
+        .filter(|p| !a.bindings_only || p.managed_binding)
+        .collect();
+    rows.sort_by_key(|p| p.index.unwrap_or(i64::MAX));
+    let (policies, total, count, has_more, next_offset) = page(&rows, a.limit.clamp(1, 200), a.offset);
+    to_value(&PoliciesOut {
+        policies,
+        total,
+        count,
+        offset: a.offset,
+        has_more,
+        next_offset,
+        system_policies_omitted: omitted,
+    })
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DhcpOut {
+    pub scopes: Vec<DhcpScopeOut>,
+    pub fixed_ips: Vec<FixedIpOut>,
+    pub fixed_ip_total: usize,
+    pub fixed_ip_count: usize,
+    pub offset: u32,
+    pub has_more: bool,
+    pub next_offset: Option<usize>,
+}
+
+pub async fn dhcp(st: &AppState, a: &PageArgs) -> ToolRes {
+    let ids = resolve(st, &a.host_id, &a.site_id).await?;
+    let (mut scopes, fixed) = st.unifi.dhcp(&ids).await?;
+    scopes.truncate(200);
+    let (fixed_ips, fixed_ip_total, fixed_ip_count, has_more, next_offset) =
+        page(&fixed, a.limit.clamp(1, 200), a.offset);
+    to_value(&DhcpOut {
+        scopes,
+        fixed_ips,
+        fixed_ip_total,
+        fixed_ip_count,
+        offset: a.offset,
+        has_more,
+        next_offset,
+    })
+}
+
+// ---- write tools -------------------------------------------------------------------
+
+#[derive(Serialize, JsonSchema)]
+pub struct WriteOut {
+    pub ok: bool,
+    pub host_id: String,
+    pub site_id: String,
+    /// True when nothing was changed (a preview).
+    pub dry_run: bool,
+    pub action: String,
+    pub detail: String,
+    /// The policy that would be, or was, created or the policies removed.
+    pub plan: Option<Value>,
+}
+
+fn write_out(ids: &Ids, dry_run: bool, action: &str, detail: String, plan: Option<Value>) -> ToolRes {
+    to_value(&WriteOut {
+        ok: true,
+        host_id: ids.host.clone(),
+        site_id: ids.site.clone(),
+        dry_run,
+        action: action.to_string(),
+        detail,
+        plan,
+    })
+}
+
+fn valid_mac(m: &str) -> bool {
+    let n = norm_mac(m);
+    n.len() == 12 && n.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn valid_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| !c.is_control())
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RestartArgs {
+    /// Console id from unifi_list_hosts (required, no default).
+    pub host_id: String,
+    /// Site id from unifi_list_sites (required, no default).
+    pub site_id: String,
+    /// MAC address of the device, e.g. "02:00:00:aa:00:01".
+    pub mac: String,
+    /// Preview only: resolve the device and change nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Must be true for the restart to run.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+pub async fn restart_device(st: &AppState, c: &Caller, a: &RestartArgs) -> ToolRes {
+    const T: &str = "unifi_restart_device";
+    require(st, c, T, Tier::Write)?;
+    explicit(&a.host_id, &a.site_id)?;
+    if !valid_mac(&a.mac) {
+        return Err(bad("mac must be a MAC address such as 02:00:00:aa:00:01."));
+    }
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "mac": norm_mac(&a.mac), "dry_run": a.dry_run});
+    write_gate(st, c, T, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let (id, name) = st.unifi.device_by_mac(&ids, &a.mac).await?;
+    if a.dry_run {
+        return write_out(
+            &ids,
+            true,
+            "RESTART",
+            format!("{name} would restart (about a minute of downtime for everything through it)."),
+            None,
+        );
+    }
+    let r = st.unifi.restart_device(&ids, &id).await;
+    audit_result(st, c, T, r.is_ok(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "device": name, "error": r.as_ref().err().map(|e| e.outcome())})).await;
+    r?;
+    write_out(&ids, false, "RESTART", format!("{name} is restarting"), None)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PowerCycleArgs {
+    /// Console id from unifi_list_hosts (required, no default).
+    pub host_id: String,
+    /// Site id from unifi_list_sites (required, no default).
+    pub site_id: String,
+    /// MAC address of the switch.
+    pub mac: String,
+    /// Port number as printed on the switch (1 to 48).
+    #[schemars(range(min = 1, max = 48))]
+    pub port: u32,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+pub async fn power_cycle_port(st: &AppState, c: &Caller, a: &PowerCycleArgs) -> ToolRes {
+    const T: &str = "unifi_power_cycle_port";
+    require(st, c, T, Tier::Write)?;
+    explicit(&a.host_id, &a.site_id)?;
+    if !valid_mac(&a.mac) || !(1..=48).contains(&a.port) {
+        return Err(bad("mac must be a MAC address and port a number from 1 to 48."));
+    }
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "mac": norm_mac(&a.mac), "port": a.port, "dry_run": a.dry_run});
+    write_gate(st, c, T, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let (id, name) = st.unifi.device_by_mac(&ids, &a.mac).await?;
+    if a.dry_run {
+        return write_out(
+            &ids,
+            true,
+            "POWER_CYCLE",
+            format!("{name} port {} would be power-cycled.", a.port),
+            None,
+        );
+    }
+    let r = st.unifi.power_cycle_port(&ids, &id, a.port).await;
+    audit_result(
+        st,
+        c,
+        T,
+        r.is_ok(),
+        &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "device": name, "port": a.port}),
+    )
+    .await;
+    r?;
+    write_out(
+        &ids,
+        false,
+        "POWER_CYCLE",
+        format!("{name} port {} power-cycled", a.port),
+        None,
+    )
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GuestArgs {
+    /// Console id from unifi_list_hosts (required, no default).
+    pub host_id: String,
+    /// Site id from unifi_list_sites (required, no default).
+    pub site_id: String,
+    /// Client id from unifi_list_clients.
+    pub client_id: String,
+    /// true grants guest access; false revokes it and disconnects the client.
+    pub authorize: bool,
+    /// Access duration in minutes (authorize only).
+    #[schemars(range(min = 1, max = 1_000_000))]
+    pub time_limit_minutes: Option<u32>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+pub async fn guest_access(st: &AppState, c: &Caller, a: &GuestArgs) -> ToolRes {
+    const T: &str = "unifi_guest_access";
+    require(st, c, T, Tier::Write)?;
+    explicit(&a.host_id, &a.site_id)?;
+    if !valid_id(&a.client_id) || a.time_limit_minutes.is_some_and(|m| m == 0 || m > 1_000_000) {
+        return Err(bad(
+            "client_id is required and time_limit_minutes must be 1 to 1000000.",
+        ));
+    }
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "client_id": a.client_id, "authorize": a.authorize, "minutes": a.time_limit_minutes, "dry_run": a.dry_run});
+    write_gate(st, c, T, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let action = if a.authorize {
+        "AUTHORIZE_GUEST_ACCESS"
+    } else {
+        "UNAUTHORIZE_GUEST_ACCESS"
+    };
+    if a.dry_run {
+        return write_out(
+            &ids,
+            true,
+            action,
+            format!(
+                "Guest access would be {} for client {}.",
+                if a.authorize {
+                    "granted"
+                } else {
+                    "revoked (client disconnected)"
+                },
+                a.client_id
+            ),
+            None,
+        );
+    }
+    let r = st
+        .unifi
+        .guest_access(&ids, &a.client_id, a.authorize, a.time_limit_minutes)
+        .await;
+    audit_result(st, c, T, r.is_ok(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "client_id": a.client_id, "action": action})).await;
+    r?;
+    write_out(
+        &ids,
+        false,
+        action,
+        if a.authorize {
+            "Guest access granted".into()
+        } else {
+            "Guest access revoked; client disconnected".into()
+        },
+        None,
+    )
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BindAddArgs {
+    /// Console id from unifi_list_hosts (required, no default).
+    pub host_id: String,
+    /// Site id from unifi_list_sites (required, no default).
+    pub site_id: String,
+    /// Address that initiates the connection (private IPv4).
+    pub client_ip: String,
+    /// Address that receives it (private IPv4, in another zone).
+    pub server_ip: String,
+    /// Destination ports (1 to 16 numbers, 1-65535).
+    #[schemars(length(min = 1, max = 16))]
+    pub ports: Vec<u16>,
+    /// Policy label; the policy is named `bind: <label>`. Default `<client> -> <server>:<ports>`.
+    #[schemars(length(max = 80))]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+fn valid_label(l: &str) -> bool {
+    !l.trim().is_empty()
+        && l.len() <= 80
+        && l.trim() == l
+        && l.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | ':' | '>' | '-' | ',' | '/' | '(' | ')')
+        })
+}
+
+pub async fn binding_add(st: &AppState, c: &Caller, a: &BindAddArgs) -> ToolRes {
+    const T: &str = "unifi_firewall_binding_add";
+    require(st, c, T, Tier::Admin)?;
+    explicit(&a.host_id, &a.site_id)?;
+    let ip = |s: &str, what: &str| -> Result<Ipv4Addr, Out> {
+        let v: Ipv4Addr = s
+            .trim()
+            .parse()
+            .map_err(|_| bad(format!("{what} must be an IPv4 address.")))?;
+        if !is_private(v) {
+            return Err(bad(format!(
+                "{what} must be a private (RFC 1918) address: bindings are for the internal VLANs."
+            )));
+        }
+        Ok(v)
+    };
+    let client = ip(&a.client_ip, "client_ip")?;
+    let server = ip(&a.server_ip, "server_ip")?;
+    if client == server {
+        return Err(bad("client_ip and server_ip must differ."));
+    }
+    let mut ports = a.ports.clone();
+    ports.sort_unstable();
+    ports.dedup();
+    if ports.is_empty() || ports.len() > 16 || ports.contains(&0) {
+        return Err(bad("ports must be 1 to 16 distinct numbers from 1 to 65535."));
+    }
+    let list = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+    let label = a
+        .label
+        .clone()
+        .unwrap_or_else(|| format!("{client} -> {server}:{list}"));
+    if !valid_label(&label) {
+        return Err(bad(
+            "label must be 1 to 80 characters of letters, digits, space and . _ : > - , / ( ).",
+        ));
+    }
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "client_ip": client.to_string(), "server_ip": server.to_string(), "ports": ports, "name": format!("{BIND_PREFIX}{label}"), "dry_run": a.dry_run});
+    write_gate(st, c, T, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let plan = st.unifi.plan_binding(&ids, client, server, &ports, &label).await?;
+    let summary =
+        json!({"name": plan.name, "from_zone": plan.src_zone.name, "to_zone": plan.dst_zone.name, "policy": plan.body});
+    let sentence = format!(
+        "{} {client} -> {} {server} ports {list}",
+        plan.src_zone.name, plan.dst_zone.name
+    );
+    if a.dry_run {
+        return write_out(
+            &ids,
+            true,
+            "CREATE_BINDING",
+            format!("Would bind {sentence} as \"{}\".", plan.name),
+            Some(summary),
+        );
+    }
+    let r = st.unifi.create_binding(&ids, &plan).await;
+    audit_result(st, c, T, r.is_ok(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "name": plan.name, "id": r.as_ref().ok().cloned().flatten()})).await;
+    r?;
+    write_out(
+        &ids,
+        false,
+        "CREATE_BINDING",
+        format!("Bound {sentence} as \"{}\".", plan.name),
+        Some(summary),
+    )
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BindRemoveArgs {
+    /// Console id from unifi_list_hosts (required, no default).
+    pub host_id: String,
+    /// Site id from unifi_list_sites (required, no default).
+    pub site_id: String,
+    /// The binding label, with or without the `bind: ` prefix.
+    #[schemars(length(min = 1, max = 90))]
+    pub label: String,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+pub async fn binding_remove(st: &AppState, c: &Caller, a: &BindRemoveArgs) -> ToolRes {
+    const T: &str = "unifi_firewall_binding_remove";
+    require(st, c, T, Tier::Admin)?;
+    explicit(&a.host_id, &a.site_id)?;
+    let label = a.label.strip_prefix(BIND_PREFIX).unwrap_or(&a.label);
+    if !valid_label(label) {
+        return Err(bad(
+            "label must be 1 to 80 characters of letters, digits, space and . _ : > - , / ( ).",
+        ));
+    }
+    let name = format!("{BIND_PREFIX}{label}");
+    let detail =
+        json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "name": name, "dry_run": a.dry_run});
+    write_gate(st, c, T, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let hits = st.unifi.find_bindings(&ids, &name).await?;
+    if hits.is_empty() {
+        return Err(bad(format!(
+            "No binding named \"{name}\". Use unifi_list_firewall_policies with bindings_only."
+        )));
+    }
+    if hits.len() > 5 {
+        return Err(bad(format!(
+            "{} policies share the name \"{name}\"; resolve that in the UniFi UI first.",
+            hits.len()
+        )));
+    }
+    let plan = json!({"removes": hits.iter().map(|p| json!({"id": p.id, "name": p.name, "from_zone": p.from_zone, "to_zone": p.to_zone})).collect::<Vec<_>>()});
+    if a.dry_run {
+        return write_out(
+            &ids,
+            true,
+            "REMOVE_BINDING",
+            format!("Would remove {} policy named \"{name}\".", hits.len()),
+            Some(plan),
+        );
+    }
+    let mut failed: Option<UpErr> = None;
+    for p in &hits {
+        if let Err(e) = st.unifi.delete_policy(&ids, p).await {
+            failed = Some(e);
+            break;
+        }
+    }
+    audit_result(st, c, T, failed.is_none(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "name": name, "ids": hits.iter().map(|p| p.id.clone()).collect::<Vec<_>>()})).await;
+    if let Some(e) = failed {
+        return Err(e.into());
+    }
+    write_out(
+        &ids,
+        false,
+        "REMOVE_BINDING",
+        format!("Removed {} policy named \"{name}\".", hits.len()),
+        Some(plan),
+    )
+}

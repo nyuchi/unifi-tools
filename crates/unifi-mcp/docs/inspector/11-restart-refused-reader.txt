@@ -1,0 +1,13 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_restart_device --tool-arg host_id=console-a --tool-arg site_id=site-a1 --tool-arg mac=02:00:41:31:00:01 --tool-arg confirm=true
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "Refused: unifi_restart_device needs the unifi:write (your email must be in UNIFI_WRITE_EMAILS or UNIFI_ADMIN_EMAILS on the server) permission. You hold read."
+    }
+  ],
+  "isError": true
+}
+{"error":{"code":"tool_is_error","message":"Tool 'unifi_restart_device' returned isError:true."}}
+[exit 5]

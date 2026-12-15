@@ -1,0 +1,35 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51480/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_list_firewall_policies --tool-arg host_id=console-a --tool-arg site_id=site-a1 --tool-arg bindings_only=true
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"count\":1,\"has_more\":false,\"next_offset\":null,\"offset\":0,\"policies\":[{\"action\":\"ALLOW\",\"description\":\"managed: service-binding\",\"enabled\":true,\"from_zone\":\"Apps\",\"id\":\"p-a1-bind\",\"index\":3,\"logging_enabled\":true,\"managed_binding\":true,\"name\":\"bind: 10.99.20.10 -> 10.99.10.11:4310\",\"origin\":\"USER_DEFINED\",\"to_zone\":\"Workloads\"}],\"system_policies_omitted\":1,\"total\":1}"
+    }
+  ],
+  "structuredContent": {
+    "count": 1,
+    "has_more": false,
+    "next_offset": null,
+    "offset": 0,
+    "policies": [
+      {
+        "action": "ALLOW",
+        "description": "managed: service-binding",
+        "enabled": true,
+        "from_zone": "Apps",
+        "id": "p-a1-bind",
+        "index": 3,
+        "logging_enabled": true,
+        "managed_binding": true,
+        "name": "bind: 10.99.20.10 -> 10.99.10.11:4310",
+        "origin": "USER_DEFINED",
+        "to_zone": "Workloads"
+      }
+    ],
+    "system_policies_omitted": 1,
+    "total": 1
+  },
+  "isError": false
+}
+[exit 0]

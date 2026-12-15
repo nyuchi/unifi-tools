@@ -1,0 +1,13 @@
+$ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:51642/mcp --transport http --header 'Authorization: Bearer $TOKEN' --method tools/call --tool-name unifi_list_hosts
+
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "No UniFi API key is available (UNIFI_API_KEY_FILE is not set). Create one at unifi.ui.com (Settings > API Keys), store it in the file named by UNIFI_API_KEY_FILE and restart the service."
+    }
+  ],
+  "isError": true
+}
+{"error":{"code":"tool_is_error","message":"Tool 'unifi_list_hosts' returned isError:true."}}
+[exit 5]

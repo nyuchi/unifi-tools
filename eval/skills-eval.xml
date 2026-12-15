@@ -1,0 +1,27 @@
+<evaluation>
+  <!-- One question per skill, answerable from the skill text alone. tests/skills.rs checks that every answer appears in its skill file. -->
+  <qa_pair skill="unifi-network-overview">
+    <question>Which tool do you call first, before anything else, to find out whether the key works?</question>
+    <answer>unifi_api_status</answer>
+  </qa_pair>
+  <qa_pair skill="unifi-troubleshoot-client">
+    <question>When several clients match the name the user gave, what do you do?</question>
+    <answer>ask which one</answer>
+  </qa_pair>
+  <qa_pair skill="unifi-firewall-bindings">
+    <question>What prefix must a policy name carry for the server to create or delete it?</question>
+    <answer>bind: </answer>
+  </qa_pair>
+  <qa_pair skill="unifi-security-review">
+    <question>Which port forwards are reported first in the findings?</question>
+    <answer>exposed ports first</answer>
+  </qa_pair>
+  <qa_pair skill="unifi-multi-site">
+    <question>Which calls always need explicit host_id and site_id even when a default exists?</question>
+    <answer>Writes</answer>
+  </qa_pair>
+  <qa_pair skill="unifi-safe-writes">
+    <question>What two parameters make a write run for real, after a dry run was approved?</question>
+    <answer>confirm: true</answer>
+  </qa_pair>
+</evaluation>

@@ -1,0 +1,11 @@
+$ curl -si -X POST http://127.0.0.1:51692/mcp -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{...initialize...}'
+
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer resource_metadata="http://127.0.0.1:51692/.well-known/oauth-protected-resource"
+content-length: 12
+date: Mon, 07 Dec 2026 10:54:02 GMT
+
+Unauthorized
+
+$ curl -s http://127.0.0.1:51692/.well-known/oauth-protected-resource
+{"authorization_servers":["https://test-team.cloudflareaccess.com"],"bearer_methods_supported":["header"],"resource":"http://127.0.0.1:51692/mcp","resource_name":"UniFi MCP"}
