@@ -19,3 +19,17 @@ Checked on 2026-12-07.
 - The local image was built with `CARGO_PROFILE_RELEASE_LTO=false` and 16 codegen units, because the release profile (fat LTO, one codegen unit) stalled the existing 2 GB builder VM. CI builds the real profile on amd64 and arm64.
 - The Inspector run used a throwaway key and token and an `http://127.0.0.1:1` upstream, so no UniFi service was contacted. Tool calls against the fake UniFi are covered by `crates/unifi-mcp/tests/e2e.rs`.
 - `container run --mount type=bind` takes a directory, not a single file; the earlier recipe in this repository was wrong on that and is fixed.
+
+## Verify a release image
+
+Every release image is signed keyless by `main-release.yml` on `main`. Pin the signer to that file
+and branch, so an image built from any other branch or workflow is refused:
+
+```sh
+cosign verify ghcr.io/nyuchi/unifi-tools:vX.Y.Z \
+  --certificate-identity "https://github.com/nyuchi/unifi-tools/.github/workflows/main-release.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+```
+
+The release itself is created and published only from `main`: a manual run of the workflow on
+another branch stops before it does anything.

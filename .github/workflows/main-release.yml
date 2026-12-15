@@ -33,6 +33,8 @@ concurrency:
 
 jobs:
   version:
+    # A manual run can be started on any branch; only main may release. Every other job needs this one.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.next.outputs.tag }}
