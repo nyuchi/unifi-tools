@@ -27,6 +27,7 @@ publish = false
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 webpki-roots = "1"
+sha2 = "0.10"
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "fs", "process"] }
 tokio-util = "0.7"

@@ -11,6 +11,7 @@ publish.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 webpki-roots.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 schemars.workspace = true
 serde.workspace = true

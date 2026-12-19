@@ -73,6 +73,26 @@ pub struct UnifiCfg {
     pub console_rpm: u32,
     pub timeout: Duration,
     pub max_bytes: usize,
+    /// Talk to one console directly (`https://<console>/proxy/network/...`) instead of the cloud
+    /// connector. Needs `cert_sha256`.
+    pub local: bool,
+    /// SHA-256 of the console's TLS certificate (the leaf, DER). A console's own certificate names
+    /// no public host, so it is trusted by this pin instead of the public roots.
+    pub cert_sha256: Option<[u8; 32]>,
+}
+
+/// A SHA-256 fingerprint as hex, with or without `:` separators.
+pub fn parse_sha256(raw: &str) -> Result<[u8; 32], String> {
+    let hex: String = raw.chars().filter(|c| *c != ':' && !c.is_whitespace()).collect();
+    if hex.len() != 64 || !hex.is_ascii() {
+        return Err("UNIFI_CERT_SHA256 must be 64 hex digits".into());
+    }
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
+            .map_err(|_| "UNIFI_CERT_SHA256 must be 64 hex digits".to_string())?;
+    }
+    Ok(out)
 }
 
 impl UnifiCfg {
@@ -85,6 +105,11 @@ impl UnifiCfg {
             (None, Some(k)) if allow_inline_key => Some(KeySource::Inline(k)),
             _ => None,
         };
+        let local = matches!(val("UNIFI_LOCAL").as_deref(), Some("1" | "true" | "yes"));
+        let cert_sha256 = val("UNIFI_CERT_SHA256").map(|v| parse_sha256(&v)).transpose()?;
+        if local && cert_sha256.is_none() {
+            return Err("UNIFI_LOCAL needs UNIFI_CERT_SHA256 (the console certificate's SHA-256)".into());
+        }
         Ok(UnifiCfg {
             base_url: match val("UNIFI_BASE_URL") {
                 Some(u) => trim_url(&u, "UNIFI_BASE_URL")?,
@@ -96,6 +121,8 @@ impl UnifiCfg {
             console_rpm: parse_num("UNIFI_CONSOLE_RPM", val("UNIFI_CONSOLE_RPM"), 90u32, 1)?,
             timeout: Duration::from_secs(parse_num("UNIFI_TIMEOUT_SECS", val("UNIFI_TIMEOUT_SECS"), 15u64, 1)?),
             max_bytes: parse_num("UNIFI_MAX_BYTES", val("UNIFI_MAX_BYTES"), 4_194_304usize, 1_024)?,
+            local,
+            cert_sha256,
         })
     }
 }
@@ -136,4 +163,24 @@ pub fn csv(raw: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_forms() {
+        let colon = "AB:".repeat(31) + "AB";
+        assert_eq!(parse_sha256(&colon).unwrap(), [0xab; 32]);
+        assert_eq!(parse_sha256(&"ab".repeat(32)).unwrap(), [0xab; 32]);
+        assert!(parse_sha256("abcd").is_err());
+        assert!(parse_sha256(&"zz".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn local_needs_a_pin() {
+        let no_pin = |k: &str| (k == "UNIFI_LOCAL").then(|| "true".to_string());
+        assert!(UnifiCfg::load(&no_pin, false).is_err());
+    }
 }
