@@ -907,12 +907,17 @@ fn the_stylesheet_holds_the_hit_region_and_spacing_floors() {
 }
 
 #[tokio::test]
-async fn pages_use_round_icons_only() {
+async fn pages_use_mzizi_icons_and_the_sidebar_shell() {
     let app = lan().await;
     for p in PAGES {
         let html = get(&app, p).await.body;
         let icons = html.matches("<svg class=\"icon\"").count();
         assert!(icons >= 6, "{p}: nav icons present");
+        assert!(
+            html.contains("<aside class=\"side\"") && html.contains("aria-label=\"Pages\""),
+            "{p}: sidebar with the page navigation"
+        );
+        assert!(!html.contains("fill-opacity"), "{p}: no plate behind an icon");
         // Every icon svg carries round caps and joins.
         for chunk in html.split("<svg class=\"icon\"").skip(1) {
             let tag = &chunk[..chunk.find('>').unwrap()];

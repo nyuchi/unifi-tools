@@ -55,9 +55,9 @@ fn vars(c: &RoleColors) -> String {
 pub fn css() -> String {
     let roles = Roles::mzizi();
     format!(
-        r#":root{{color-scheme:light dark;{light}--hit:{touch}px;--body:1rem;--inset:{inset}px;--gap:9px;--stack:14px;--field:7px;--card-pad:{card}px;--radius:{radius}px;--radius-sm:{rsm}px;--font:"{sans}",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"{mono}",ui-monospace,monospace}}
+        r#":root{{color-scheme:light dark;{light}--hit:{touch}px;--row:{touch}px;--body:1rem;--inset:{inset}px;--gap:9px;--stack:14px;--field:7px;--card-pad:{card}px;--radius:{radius}px;--radius-sm:{rsm}px;--font:"{sans}",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"{mono}",ui-monospace,monospace}}
 @media (prefers-color-scheme:dark){{:root{{{dark}}}}}
-@media (min-width:64rem) and (pointer:fine) and (hover:hover) and (not (any-pointer:coarse)){{:root{{--hit:{fine}px;--body:0.9375rem}}}}
+@media (min-width:64rem) and (pointer:fine) and (hover:hover) and (not (any-pointer:coarse)){{:root{{--hit:{fine}px;--row:32px;--body:0.9375rem}}}}
 *{{box-sizing:border-box}}
 html{{-webkit-text-size-adjust:100%}}
 body{{margin:0;background:var(--base);color:var(--text);font:400 var(--body)/1.5 var(--font)}}
@@ -65,25 +65,36 @@ a{{color:var(--info-fg);text-underline-offset:3px}}
 :focus-visible{{outline:2px solid var(--ring);outline-offset:2px}}
 .skip{{position:absolute;left:-999px;top:0;display:inline-flex;align-items:center;min-height:var(--hit)}}
 .skip:focus{{left:var(--inset);top:var(--inset);background:var(--surface);padding:var(--field) var(--inset);border-radius:var(--radius);z-index:3}}
-.top{{background:var(--surface);border-bottom:1px solid var(--border)}}
-.bar{{max-width:72rem;margin:0 auto;padding:var(--inset) var(--inset);display:flex;flex-wrap:wrap;align-items:center;gap:var(--stack) var(--gap);justify-content:space-between}}
-.brand{{font-weight:600;display:inline-flex;align-items:center;gap:var(--gap);min-height:var(--hit)}}
+.shell{{display:grid;grid-template-columns:16.25rem minmax(0,1fr);min-height:100vh}}
+.side{{background:var(--surface);border-right:1px solid var(--border);padding:var(--inset);display:flex;flex-direction:column;gap:var(--card-pad);position:sticky;top:0;height:100vh;overflow-y:auto}}
+.brand{{font-weight:600;display:inline-flex;align-items:center;gap:var(--gap);min-height:var(--row)}}
+.brand .icon{{width:20px;height:20px}}
+.nav{{display:flex;flex-direction:column;gap:var(--stack)}}
+.group{{display:flex;flex-direction:column;gap:4px}}
+.group-label{{margin:0;padding:0 var(--gap);color:var(--text-3);font-size:.875rem;line-height:1.5}}
+.rows{{display:flex;flex-direction:column;gap:2px}}
+.nav a{{display:flex;align-items:center;gap:var(--gap);min-height:var(--row);padding:0 var(--gap);border-radius:var(--radius-sm);text-decoration:none;color:var(--text-2);font-weight:500}}
+.nav a:hover{{background:var(--container);color:var(--text)}}
+.nav a[aria-current=page]{{background:var(--primary);color:var(--primary-fg)}}
+.col{{min-width:0;display:flex;flex-direction:column}}
+.top{{display:flex;align-items:center;justify-content:flex-end;min-height:48px;padding:0 var(--inset);background:var(--surface);border-bottom:1px solid var(--border)}}
 .tools{{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap)}}
-.nav{{max-width:72rem;margin:0 auto;padding:0 var(--inset) var(--inset);display:flex;flex-wrap:wrap;gap:var(--gap)}}
-.nav a,.btn,select,.pill{{display:inline-flex;align-items:center;gap:var(--gap);min-height:var(--hit);min-width:var(--hit);padding:var(--field) var(--inset);border-radius:9999px;text-decoration:none;color:var(--text);background:var(--container);border:1px solid var(--border);font:inherit}}
-.nav a[aria-current=page],.pill[aria-current=true]{{background:var(--primary);color:var(--primary-fg);border-color:var(--primary)}}
-.nav a:hover,.btn:hover,.pill:hover{{border-color:var(--border-control)}}
+.page-head{{margin-bottom:var(--stack)}}
+.btn,select,.pill{{display:inline-flex;align-items:center;gap:var(--gap);min-height:var(--hit);min-width:var(--hit);padding:var(--field) var(--inset);border-radius:9999px;text-decoration:none;color:var(--text);background:var(--container);border:1px solid var(--border);font:inherit}}
+.pill[aria-current=true]{{background:var(--primary);color:var(--primary-fg);border-color:var(--primary)}}
+.btn:hover,.pill:hover{{border-color:var(--border-control)}}
 .btn{{cursor:pointer}}
 .btn.primary{{background:var(--primary);color:var(--primary-fg);border-color:var(--primary)}}
 select,input[type=password]{{border-color:var(--border-control);background:var(--input);color:var(--text)}}
 input[type=password]{{width:100%;min-height:var(--hit);padding:var(--field) var(--inset);border:1px solid var(--border-control);border-radius:var(--radius);font:inherit}}
 label{{display:block;margin-bottom:var(--field);color:var(--text-2)}}
-.icon{{width:24px;height:24px;flex:none}}
-main{{max-width:72rem;margin:0 auto;padding:var(--card-pad) var(--inset) 49px}}
-h1{{font-size:1.5rem;line-height:1.3;margin:0 0 var(--stack);font-weight:600}}
+.icon{{width:16px;height:16px;flex:none}}
+[data-slot=card-title] .icon{{width:20px;height:20px}}
+main{{padding:var(--card-pad) var(--inset) 49px}}
+h1{{font-size:1.25rem;line-height:1.4;margin:0;font-weight:600}}
 h2{{font-size:1.125rem;line-height:1.4;margin:0;font-weight:600}}
 .lead{{color:var(--text-2);margin:0 0 var(--card-pad)}}
-.grid{{display:grid;gap:var(--stack);grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));margin-bottom:var(--stack)}}
+.grid{{display:grid;gap:var(--stack);grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));margin-bottom:var(--stack)}}
 .wide{{grid-template-columns:repeat(auto-fit,minmax(20rem,1fr))}}
 [data-slot=card]{{background:var(--surface);color:var(--card-fg);border:1px solid var(--border);border-radius:var(--radius);padding:var(--card-pad);display:flex;flex-direction:column;gap:var(--stack);min-width:0}}
 [data-slot=card-header]{{display:flex;flex-direction:column;gap:var(--field)}}
@@ -131,6 +142,15 @@ td.mono,.mono{{font-family:var(--mono);font-size:.875rem}}
 .login{{max-width:26rem;margin:49px auto}}
 .form{{display:flex;flex-direction:column;gap:var(--stack)}}
 .inline{{display:inline}}
+@media (max-width:63.99rem){{
+ .shell{{display:block}}
+ .side{{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border)}}
+ .nav{{flex-direction:row;flex-wrap:wrap}}
+ .group{{flex-direction:row;flex-wrap:wrap;align-items:center;gap:var(--gap)}}
+ .group-label{{display:none}}
+ .rows{{flex-direction:row;flex-wrap:wrap;gap:var(--gap)}}
+ .top{{justify-content:flex-start;padding:var(--field) var(--inset)}}
+}}
 @media (max-width:640px){{
  .stat{{font-size:1.75rem}}
  table.stack thead{{position:absolute;left:-999px}}
