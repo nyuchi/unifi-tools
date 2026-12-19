@@ -102,8 +102,8 @@ pub fn status(tone: Tone, label: &str) -> Node {
         Tone::Ok => ("st-ok", "ok"),
         Tone::Warn => ("st-warn", "warn"),
         Tone::Bad => ("st-bad", "down"),
-        Tone::Info => ("st-info", "site"),
-        Tone::Neutral => ("", "site"),
+        Tone::Info => ("st-info", "info"),
+        Tone::Neutral => ("", "info"),
     };
     let b = badge::node(&badge::RenderProps {
         variant: badge::BadgeVariant::Secondary,
@@ -476,19 +476,41 @@ fn switcher(c: &Ctx, path: &str) -> Node {
     )
 }
 
-pub fn document(c: &Ctx, path: &str, body: Vec<Node>) -> String {
+/// The sidebar groups: (label, the `NAV` keys in it).
+const GROUPS: [(&str, &[&str]); 3] = [
+    ("Monitor", &["overview", "history"]),
+    ("Network", &["devices", "clients"]),
+    ("Security", &["threats", "firewall"]),
+];
+
+fn side_nav(c: &Ctx) -> Node {
     let site = c.site.as_deref();
-    let nav = NAV
+    let groups = GROUPS
         .iter()
-        .map(|(key, p, ic, label)| {
-            let h = href(p, site, &[]);
-            let mut attrs = vec![("href", h.as_str())];
-            if *key == c.active {
-                attrs.push(("aria-current", "page"));
-            }
-            el("a", &attrs, vec![icon(ic), t(*label)])
+        .map(|(label, keys)| {
+            let links = keys
+                .iter()
+                .filter_map(|k| NAV.iter().find(|n| n.0 == *k))
+                .map(|(key, p, ic, text)| {
+                    let h = href(p, site, &[]);
+                    let mut attrs = vec![("href", h.as_str())];
+                    if *key == c.active {
+                        attrs.push(("aria-current", "page"));
+                    }
+                    el("a", &attrs, vec![icon(ic), t(*text)])
+                })
+                .collect();
+            cls(
+                "div",
+                "group",
+                vec![cls("p", "group-label", vec![t(*label)]), cls("div", "rows", links)],
+            )
         })
         .collect();
+    el("nav", &[("class", "nav"), ("aria-label", "Pages")], groups)
+}
+
+pub fn document(c: &Ctx, path: &str, body: Vec<Node>) -> String {
     let mut tools = vec![switcher(c, path)];
     if let Some(csrf) = &c.csrf {
         tools.push(el(
@@ -500,31 +522,39 @@ pub fn document(c: &Ctx, path: &str, body: Vec<Node>) -> String {
                     &[("type", "hidden"), ("name", "csrf"), ("value", csrf)],
                     vec![],
                 ),
-                cls("button", "btn", vec![icon("lock"), t("Sign out")]),
+                cls("button", "btn", vec![icon("sign-out"), t("Sign out")]),
             ],
         ));
     }
     let page = vec![
         el("a", &[("class", "skip"), ("href", "#main")], vec![t("Skip to content")]),
         cls(
-            "header",
-            "top",
+            "div",
+            "shell",
             vec![
-                cls(
-                    "div",
-                    "bar",
+                el(
+                    "aside",
+                    &[("class", "side"), ("aria-label", "Sidebar")],
                     vec![
                         cls("span", "brand", vec![icon("overview"), t("UniFi home network")]),
-                        cls("div", "tools", tools),
+                        side_nav(c),
                     ],
                 ),
-                el("nav", &[("class", "nav"), ("aria-label", "Pages")], nav),
+                cls(
+                    "div",
+                    "col",
+                    vec![
+                        cls("header", "top", vec![cls("div", "tools", tools)]),
+                        el(
+                            "main",
+                            &[("id", "main")],
+                            std::iter::once(cls("header", "page-head", vec![el("h1", &[], vec![t(c.title)])]))
+                                .chain(body)
+                                .collect(),
+                        ),
+                    ],
+                ),
             ],
-        ),
-        el(
-            "main",
-            &[("id", "main")],
-            std::iter::once(el("h1", &[], vec![t(c.title)])).chain(body).collect(),
         ),
     ];
     shell(c.title, &page)
@@ -585,7 +615,7 @@ pub fn login(csrf: &str, error: Option<&str>) -> String {
             el(
                 "button",
                 &[("type", "submit"), ("class", "btn primary")],
-                vec![icon("lock"), t("Sign in")],
+                vec![icon("key"), t("Sign in")],
             ),
             cls(
                 "p",
@@ -1410,7 +1440,7 @@ pub fn firewall(ov: &Value) -> Vec<Node> {
         })
         .collect();
     let zones = panel(
-        "site",
+        "zones",
         "Zones",
         vec![table(
             vec![th("Zone", false), th("Networks", false), th("Kind", false)],
