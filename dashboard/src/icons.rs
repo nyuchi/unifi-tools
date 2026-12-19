@@ -2,8 +2,8 @@
 //! `currentColor`, with round caps and joins and no plate behind them. The paths are the
 //! registry's `site-icons` glyphs (`mzizi get_component site-icons`); `wifi`, `network` and
 //! `lock` are not in that set and are drawn in the same style from Lucide, Mzizi's icon
-//! library. The size comes from the stylesheet (16px in rows and buttons, 20px in card
-//! titles). No external icon font, no image request.
+//! library. The size comes from the stylesheet (17px in rows and buttons, 21px in card
+//! titles, the nearest Mzizi numbers above the library's 16 and 20). No external icon font, no image request.
 
 use mzizi_roots::Node;
 
@@ -53,8 +53,8 @@ pub fn icon(name: &str) -> Node {
         &[
             ("class", "icon"),
             ("viewBox", "0 0 24 24"),
-            ("width", "16"),
-            ("height", "16"),
+            ("width", "17"),
+            ("height", "17"),
             ("aria-hidden", "true"),
             ("focusable", "false"),
             ("fill", "none"),
