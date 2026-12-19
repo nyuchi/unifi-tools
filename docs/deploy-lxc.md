@@ -13,6 +13,22 @@ console access.
 
 Put the key in a file, never in the repository, a shell history or a chat.
 
+## 0b. Or talk to one console directly
+
+If the container can reach your console's address, a key made on the console itself (Network →
+Settings → Integrations) works without the cloud. Set:
+
+- `UNIFI_BASE_URL=https://<console address>`
+- `UNIFI_LOCAL=true`
+- `UNIFI_CERT_SHA256=<fingerprint>`: the SHA-256 of the console's certificate. A console's own
+  certificate names no public host, so it is trusted by this pin and by nothing else (a different
+  certificate is refused, and the handshake signature is still checked). Read it with
+  `openssl s_client -connect <address>:443 </dev/null | openssl x509 -noout -fingerprint -sha256`.
+  A renewed console certificate needs the new fingerprint.
+
+In this mode there is one console, called `local`. Open the firewall for that container alone, on
+port 443 alone, and log it.
+
 ## 1. Get the binaries
 
 Download from the GitHub release, then verify the checksums:
