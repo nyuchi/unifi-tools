@@ -50,6 +50,8 @@ pub struct MockState {
     /// Answer this many connector requests with 429 + Retry-After: 1.
     pub throttle: u32,
     pub next_id: u32,
+    /// Answers for other paths under `api/s/{site}/`, on every site.
+    pub extra: Vec<(String, Value)>,
 }
 
 impl MockState {
@@ -77,6 +79,7 @@ impl MockState {
             key: KEY.into(),
             throttle: 0,
             next_id: 1,
+            extra: vec![],
         }
     }
 
@@ -188,6 +191,7 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
     let path = parts.uri.path().to_string();
     let query = parts.uri.query().unwrap_or("").to_string();
     let mut s = st.lock().unwrap();
+    let s = &mut *s;
     s.calls.push((method.clone(), parts.uri.to_string(), body_s.clone()));
     if parts.headers.get("x-api-key").and_then(|v| v.to_str().ok()) != Some(s.key.as_str()) {
         return reply(401, json!({"code": "UNAUTHORIZED", "message": "invalid key"}));
@@ -217,6 +221,7 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
                 return reply(404, json!({}));
             };
             match rest {
+                ["integration", "v1", "info"] => reply(200, json!({"applicationVersion": "10.6.106"})),
                 ["integration", "v1", "sites"] => {
                     let rows: Vec<Value> = s.consoles[ci]
                         .sites
@@ -283,6 +288,9 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
                     let Some(site) = s.consoles[ci].sites.iter().find(|x| x.legacy == *legacy) else {
                         return reply(404, json!({}));
                     };
+                    if let Some((_, v)) = s.extra.iter().find(|(p, _)| *p == what.join("/")) {
+                        return reply(200, v.clone());
+                    }
                     let rows = match what {
                         ["stat", "sta"] => &site.legacy_sta,
                         ["rest", "networkconf"] => &site.legacy_networkconf,

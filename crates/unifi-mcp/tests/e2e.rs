@@ -1,6 +1,10 @@
 //! End to end: the real server on a real port, spoken to with the official
 //! rmcp client over Streamable HTTP, against a fake UniFi cloud with two
 //! consoles of two sites each. No live UniFi call is made anywhere.
+//!
+//! Most calls here use the earlier tool names (`unifi_list_devices`, ...), which run the
+//! operations of `unifi_execute` and `unifi_change`: they prove that nothing was lost.
+//! `tests/execute.rs` covers the two tools themselves.
 
 mod common;
 
@@ -28,37 +32,30 @@ fn with(mut base: Value, extra: Value) -> Value {
 // ---- listing and annotations ------------------------------------------------------
 
 #[tokio::test]
-async fn lists_all_sixteen_tools_with_annotations_and_output_schemas() {
-    let h = start(Opts::default()).await;
-    let client = as_user(&h, READER).await;
-    let tools = client.list_all_tools().await.expect("tools/list");
-    let mut names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
-    names.sort();
-    let mut want: Vec<String> = TOOLS.iter().map(|(n, _, _)| n.to_string()).collect();
-    want.sort();
-    assert_eq!(names, want);
-    assert_eq!(names.len(), 16);
-    for tool in &tools {
-        let v = serde_json::to_value(tool).unwrap();
-        let write = TOOLS.iter().find(|(n, _, _)| *n == tool.name.as_ref()).unwrap().2;
-        assert!(v["title"].is_string(), "{} has no title", tool.name);
-        assert!(v["outputSchema"].is_object(), "{} has no outputSchema", tool.name);
-        assert_eq!(v["annotations"]["readOnlyHint"], json!(!write), "{}", tool.name);
-        assert_eq!(v["annotations"]["openWorldHint"], json!(true), "{}", tool.name);
-        assert!(v["annotations"]["destructiveHint"].is_boolean() && v["annotations"]["idempotentHint"].is_boolean());
-        if write {
-            let schema = v["inputSchema"].to_string();
-            assert!(
-                schema.contains("\"host_id\"") && schema.contains("\"site_id\""),
-                "{} lacks host/site",
-                tool.name
-            );
-            let req = v["inputSchema"]["required"].to_string();
-            assert!(
-                req.contains("host_id") && req.contains("site_id"),
-                "{} must require host_id and site_id",
-                tool.name
-            );
+async fn lists_two_tools_and_the_one_that_changes_only_when_changes_are_on() {
+    for (opts, want) in [
+        (Opts::default(), vec!["unifi_execute", "unifi_show_panel"]),
+        (
+            Opts::writes(),
+            vec!["unifi_change", "unifi_execute", "unifi_show_panel"],
+        ),
+    ] {
+        let h = start(opts).await;
+        // The listing follows the switch, not the caller.
+        for who in [READER, ADMIN] {
+            let tools = as_user(&h, who).await.list_all_tools().await.expect("tools/list");
+            let mut names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
+            names.sort();
+            assert_eq!(names, want);
+            for tool in &tools {
+                let v = serde_json::to_value(tool).unwrap();
+                let write = TOOLS.iter().find(|(n, _, _)| *n == tool.name.as_ref()).unwrap().2;
+                assert!(v["title"].is_string(), "{} has no title", tool.name);
+                assert_eq!(v["outputSchema"]["type"], "object", "{}", tool.name);
+                assert_eq!(v["annotations"]["readOnlyHint"], json!(!write), "{}", tool.name);
+                assert_eq!(v["annotations"]["destructiveHint"], json!(write), "{}", tool.name);
+                assert_eq!(v["annotations"]["openWorldHint"], json!(true), "{}", tool.name);
+            }
         }
     }
 }
@@ -165,7 +162,7 @@ async fn accepts_the_access_header_and_the_bearer_form() {
         connect(&h.mcp_url, None, &[("cf-access-jwt-assertion", &tok)]).await,
         connect(&h.mcp_url, Some(&tok), &[]).await,
     ] {
-        assert_eq!(client.list_all_tools().await.unwrap().len(), 16);
+        assert_eq!(client.list_all_tools().await.unwrap().len(), 2);
     }
 }
 
@@ -201,7 +198,7 @@ async fn public_endpoints_describe_the_server_without_secrets() {
         .await
         .unwrap();
     let about_v: Value = serde_json::from_str(&about).unwrap();
-    assert_eq!(about_v["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(about_v["tools"].as_array().unwrap().len(), 2);
     assert_eq!(about_v["writes_enabled"], false);
     assert!(!about.contains(KEY));
     assert_eq!(
@@ -243,7 +240,7 @@ async fn an_unconfigured_server_fails_closed() {
 async fn starts_and_lists_tools_without_a_key_and_says_what_to_do() {
     let h = start(Opts::default().key(KeyMode::Missing)).await;
     let c = as_user(&h, READER).await;
-    assert_eq!(c.list_all_tools().await.unwrap().len(), 16);
+    assert_eq!(c.list_all_tools().await.unwrap().len(), 2);
     let r = call(&c, "unifi_api_status", json!({})).await;
     assert!(r.is_error);
     assert!(

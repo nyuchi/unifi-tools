@@ -26,27 +26,19 @@ use crate::unifi::{
 };
 
 /// Largest serialized tool result, in bytes.
-const MAX_BYTES: usize = 90_000;
+pub(crate) const MAX_BYTES: usize = 90_000;
 
 /// (name, lowest tier that may call it, writes).
 pub const TOOLS: &[(&str, Tier, bool)] = &[
-    ("unifi_api_status", Tier::Read, false),
-    ("unifi_list_sites", Tier::Read, false),
-    ("unifi_list_hosts", Tier::Read, false),
-    ("unifi_list_devices", Tier::Read, false),
-    ("unifi_list_clients", Tier::Read, false),
-    ("unifi_list_networks", Tier::Read, false),
-    ("unifi_list_firewall_policies", Tier::Read, false),
-    ("unifi_list_firewall_zones", Tier::Read, false),
-    ("unifi_list_dhcp", Tier::Read, false),
-    ("unifi_list_threats", Tier::Read, false),
+    ("unifi_execute", Tier::Read, false),
     ("unifi_show_panel", Tier::Read, false),
-    ("unifi_restart_device", Tier::Write, true),
-    ("unifi_power_cycle_port", Tier::Write, true),
-    ("unifi_guest_access", Tier::Write, true),
-    ("unifi_firewall_binding_add", Tier::Admin, true),
-    ("unifi_firewall_binding_remove", Tier::Admin, true),
+    ("unifi_change", Tier::Write, true),
 ];
+
+/// The tools a client is shown: the one that changes things only where changes are switched on.
+pub fn listed(writes_enabled: bool) -> impl Iterator<Item = &'static (&'static str, Tier, bool)> {
+    TOOLS.iter().filter(move |(_, _, writes)| writes_enabled || !writes)
+}
 
 /// A refusal or failure, with a metrics label.
 #[derive(Debug, Clone)]
@@ -58,14 +50,14 @@ pub struct Out {
 
 pub type ToolRes = Result<Value, Out>;
 
-fn refused(text: impl Into<String>, outcome: &'static str) -> Out {
+pub(crate) fn refused(text: impl Into<String>, outcome: &'static str) -> Out {
     Out {
         text: text.into(),
         outcome,
     }
 }
 
-fn bad(text: impl Into<String>) -> Out {
+pub(crate) fn bad(text: impl Into<String>) -> Out {
     refused(text, "error")
 }
 
@@ -185,7 +177,7 @@ fn page<T: Clone>(all: &[T], limit: u32, offset: u32) -> (Vec<T>, usize, usize, 
     (rows.clone(), total, rows.len(), more, more.then_some(next))
 }
 
-async fn resolve(st: &AppState, host: &Option<String>, site: &Option<String>) -> Result<Ids, Out> {
+pub(crate) async fn resolve(st: &AppState, host: &Option<String>, site: &Option<String>) -> Result<Ids, Out> {
     let clean = |o: &Option<String>| {
         o.as_deref()
             .map(str::trim)
@@ -205,7 +197,7 @@ async fn resolve(st: &AppState, host: &Option<String>, site: &Option<String>) ->
 fn explicit(host: &str, site: &str) -> Result<(), Out> {
     if host.trim().is_empty() || site.trim().is_empty() || !valid_id(host) || !valid_id(site) {
         return Err(bad(
-            "Write tools need an explicit host_id and site_id (see unifi_list_hosts and unifi_list_sites); no defaults apply.",
+            "Write tools need an explicit host_id and site_id (see the hosts and sites operations); no defaults apply.",
         ));
     }
     Ok(())
@@ -367,7 +359,7 @@ pub enum ProductLine {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListDevicesArgs {
-    /// Only this console (host id from unifi_list_hosts). Default: every console.
+    /// Only this console (host id from the hosts operation). Default: every console.
     pub host_id: Option<String>,
     /// network = gateways/switches/APs, protect = cameras, all = everything.
     #[serde(default)]
@@ -414,9 +406,9 @@ pub async fn devices(st: &AppState, a: &ListDevicesArgs) -> ToolRes {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PageArgs {
-    /// Console id from unifi_list_hosts. Optional when only one console exists.
+    /// Console id from the hosts operation. Optional when only one console exists.
     pub host_id: Option<String>,
-    /// Site id from unifi_list_sites. Optional when the console has one site.
+    /// Site id from the sites operation. Optional when the console has one site.
     pub site_id: Option<String>,
     /// Maximum rows to return (1 to 200, default 100).
     #[serde(default = "d100")]
@@ -462,9 +454,9 @@ pub struct InventoryOut {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TargetArgs {
-    /// Console id from unifi_list_hosts. Optional when only one console exists.
+    /// Console id from the hosts operation. Optional when only one console exists.
     pub host_id: Option<String>,
-    /// Site id from unifi_list_sites. Optional when the console has one site.
+    /// Site id from the sites operation. Optional when the console has one site.
     pub site_id: Option<String>,
 }
 
@@ -589,9 +581,9 @@ fn d7() -> u32 {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ThreatsArgs {
-    /// Console id from unifi_list_hosts. Optional when only one console exists.
+    /// Console id from the hosts operation. Optional when only one console exists.
     pub host_id: Option<String>,
-    /// Site id from unifi_list_sites. Optional when the console has one site.
+    /// Site id from the sites operation. Optional when the console has one site.
     pub site_id: Option<String>,
     /// How many days back to read (1 to 30, default 7).
     #[serde(default = "d7")]
@@ -760,9 +752,9 @@ pub enum PanelKind {
 pub struct PanelArgs {
     /// Which panel to draw: threats, devices or clients.
     pub panel: PanelKind,
-    /// Console id from unifi_list_hosts. Optional when only one console exists; devices then covers every console.
+    /// Console id from the hosts operation. Optional when only one console exists; devices then covers every console.
     pub host_id: Option<String>,
-    /// Site id from unifi_list_sites. Optional when the console has one site. Not used by devices.
+    /// Site id from the sites operation. Optional when the console has one site. Not used by devices.
     pub site_id: Option<String>,
     /// For threats: how many days back to read (1 to 30, default 7).
     #[serde(default = "d7")]
@@ -792,7 +784,7 @@ pub struct Shown {
 pub async fn show_panel(st: &AppState, a: &PanelArgs) -> Result<Shown, Out> {
     let now = time::OffsetDateTime::now_utc();
     let read_at = rfc3339(now.unix_timestamp() * 1000);
-    let (panel, full_list) = match a.panel {
+    let (panel, operation) = match a.panel {
         PanelKind::Threats => {
             let days = a.days.clamp(1, 30);
             let v = threats(
@@ -808,21 +800,15 @@ pub async fn show_panel(st: &AppState, a: &PanelArgs) -> Result<Shown, Out> {
                 },
             )
             .await?;
-            (panels::threats(&v, days, &read_at), "unifi_list_threats")
+            (panels::threats(&v, days, &read_at), "threats")
         }
         PanelKind::Devices => {
             let host = a.host_id.as_deref().map(str::trim).filter(|h| !h.is_empty());
-            (
-                panels::devices(&st.unifi.devices(host).await?, &read_at),
-                "unifi_list_devices",
-            )
+            (panels::devices(&st.unifi.devices(host).await?, &read_at), "devices")
         }
         PanelKind::Clients => {
             let ids = resolve(st, &a.host_id, &a.site_id).await?;
-            (
-                panels::clients(&st.unifi.clients(&ids).await?, &read_at),
-                "unifi_list_clients",
-            )
+            (panels::clients(&st.unifi.clients(&ids).await?, &read_at), "clients")
         }
     };
     let data = to_value(&PanelOut {
@@ -833,7 +819,7 @@ pub async fn show_panel(st: &AppState, a: &PanelArgs) -> Result<Shown, Out> {
         read_at,
     })?;
     Ok(Shown {
-        text: panel.text(full_list),
+        text: panel.text(operation),
         panel,
         data,
     })
@@ -877,9 +863,9 @@ fn valid_id(s: &str) -> bool {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RestartArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
     /// MAC address of the device, e.g. "02:00:00:aa:00:01".
     pub mac: String,
@@ -919,9 +905,9 @@ pub async fn restart_device(st: &AppState, c: &Caller, a: &RestartArgs) -> ToolR
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PowerCycleArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
     /// MAC address of the switch.
     pub mac: String,
@@ -975,11 +961,11 @@ pub async fn power_cycle_port(st: &AppState, c: &Caller, a: &PowerCycleArgs) -> 
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GuestArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
-    /// Client id from unifi_list_clients.
+    /// Client id from the clients operation.
     pub client_id: String,
     /// true grants guest access; false revokes it and disconnects the client.
     pub authorize: bool,
@@ -1047,9 +1033,9 @@ pub async fn guest_access(st: &AppState, c: &Caller, a: &GuestArgs) -> ToolRes {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BindAddArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
     /// Address that initiates the connection (private IPv4).
     pub client_ip: String,
@@ -1146,9 +1132,9 @@ pub async fn binding_add(st: &AppState, c: &Caller, a: &BindAddArgs) -> ToolRes 
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BindRemoveArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
     /// The binding label, with or without the `bind: ` prefix.
     #[schemars(length(min = 1, max = 90))]
@@ -1177,7 +1163,7 @@ pub async fn binding_remove(st: &AppState, c: &Caller, a: &BindRemoveArgs) -> To
     let hits = st.unifi.find_bindings(&ids, &name).await?;
     if hits.is_empty() {
         return Err(bad(format!(
-            "No binding named \"{name}\". Use unifi_list_firewall_policies with bindings_only."
+            "No binding named \"{name}\". List them with the firewall_policies operation and bindings_only."
         )));
     }
     if hits.len() > 5 {

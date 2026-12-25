@@ -1,8 +1,8 @@
 <evaluation>
   <!-- One question per skill, answerable from the skill text alone. tests/skills.rs checks that every answer appears in its skill file. -->
   <qa_pair skill="unifi-network-overview">
-    <question>Which tool do you call first, before anything else, to find out whether the key works?</question>
-    <answer>unifi_api_status</answer>
+    <question>Which operation do you run first, before anything else, to find out whether the key works?</question>
+    <answer>`status`</answer>
   </qa_pair>
   <qa_pair skill="unifi-troubleshoot-client">
     <question>When several clients match the name the user gave, what do you do?</question>

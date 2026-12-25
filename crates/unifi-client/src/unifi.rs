@@ -1279,7 +1279,7 @@ impl Unifi {
         self.caches.lock().await.macs.insert(key, (Instant::now(), map));
         hit.ok_or_else(|| {
             UpErr::Other(format!(
-                "No device on {} / {} matches MAC {mac}. Use a MAC from unifi_list_devices.",
+                "No device on {} / {} matches MAC {mac}. Use a MAC from the device list.",
                 ids.host_name, ids.site_name
             ))
         })
