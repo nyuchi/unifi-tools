@@ -10,6 +10,8 @@
 
 **The server will not start: `refusing to listen ... without authentication`.** You bound a non-loopback address with no auth. Configure a token file, Access or OIDC, or listen on `127.0.0.1`.
 
+**The connector signs out every day.** The Cloudflare Access application's grant session is 24 hours. Give it a longer one ([deploy-lxc.md](deploy-lxc.md), step 3). If a request to `/mcp` gets 401 and the server's log shows nothing at that time, Access refused it and the server never saw it: updating the server does not help, sign in again.
+
 **A write is refused.** The message names what is missing: the tier (`UNIFI_WRITE_EMAILS` / `UNIFI_ADMIN_EMAILS`, or a write/admin token), `UNIFI_WRITES_ENABLED=true`, `confirm: true`, or a writable `UNIFI_AUDIT_FILE`.
 
 **Is anything sent to you?** No. See [privacy.md](privacy.md).

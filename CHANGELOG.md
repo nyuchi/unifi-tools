@@ -7,4 +7,5 @@
 - Merges the UniFi-specific part of the former `unifi-monitoring` toolkit (history preserved).
 - Auth modes: Cloudflare Access, generic OIDC, static bearer tokens; loopback-only default.
 - Dashboard pages (overview, devices, clients, threats, history, firewall bindings), a site switcher and a bearer-mode browser sign-in with cookie session and CSRF.
+- `unifi_list_threats`: intrusion events from the console log (rule, severity, blocked or detected, source and destination), with `since_ms` for repeat checks.
 - Poller Prometheus endpoint; gzip history compaction; container image, compose file, Claude Code plugin and skills.

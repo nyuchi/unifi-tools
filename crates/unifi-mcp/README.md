@@ -7,7 +7,7 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 - Authorization: three cumulative tiers, `read < write < admin`, decided on the server from the token's `email`.
 - Status: tested against a fake UniFi (two consoles with two sites each). **No live call has been made**; the current key is rejected (HTTP 401) and must be rotated first.
 
-## Tools (14)
+## Tools (15)
 
 | Tool                            | Tier  | What                                                        |
 | ------------------------------- | ----- | ----------------------------------------------------------- |
@@ -20,6 +20,7 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 | `unifi_list_firewall_policies`  | read  | policies with zones and order; `bindings_only`, paged       |
 | `unifi_list_firewall_zones`     | read  | zones and their networks                                    |
 | `unifi_list_dhcp`               | read  | DHCP scopes and fixed-IP reservations                       |
+| `unifi_list_threats`            | read  | intrusion events: rule, severity, action, source, paged     |
 | `unifi_restart_device`          | write | restart a device by MAC                                     |
 | `unifi_power_cycle_port`        | write | power-cycle one PoE port                                    |
 | `unifi_guest_access`            | write | authorize or revoke guest access                            |
