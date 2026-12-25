@@ -28,6 +28,9 @@ async fn change(c: &Client, operation: &str, arguments: Value) -> Res {
     .await
 }
 
+/// Base64 of "-----BEGIN MADE-UP PRIVATE KEY-----", how the console keeps the RADIUS server's certificate.
+const ENCODED_KEY: &str = "LS0tLS1CRUdJTiBNQURFLVVQIFBSSVZBVEUgS0VZLS0tLS0=";
+
 /// One console, one site, and a few more paths.
 fn one() -> MockState {
     let mut m = MockState::single();
@@ -46,7 +49,8 @@ fn one() -> MockState {
             json!({"data": [
                 {"key": "mgmt", "x_ssh_username": "admin", "x_ssh_password": "s3cret-ssh", "x_ssh_enabled": true, "auto_upgrade": false},
                 {"key": "snmp", "community": "s3cret-snmp", "enabled": true},
-                {"key": "country", "code": 702}]}),
+                {"key": "country", "code": 702},
+                {"key": "radius", "enabled": true, "server_identity": ENCODED_KEY}]}),
         ),
         (
             "stat/event".into(),
@@ -315,6 +319,7 @@ async fn keys_and_passwords_never_leave() {
         ("rest/wlanconf", "x_passphrase", mock_unifi::PASSPHRASE),
         ("rest/setting", "x_ssh_password", "s3cret-ssh"),
         ("rest/setting", "community", "s3cret-snmp"),
+        ("rest/setting", "server_identity", ENCODED_KEY),
         ("stat/device", "x_authkey", "0123456789abcdef"),
     ] {
         let path = format!("api/s/{{site}}/{path}");
@@ -343,6 +348,39 @@ async fn keys_and_passwords_never_leave() {
     let r = ask(&c, "read_path", json!({"path": "api/s/{site}/rest/setting"})).await;
     assert_eq!(r.structured["rows"][0]["x_ssh_enabled"], true, "a switch is no secret");
     assert_eq!(r.structured["rows"][2]["code"], 702);
+}
+
+#[tokio::test]
+async fn a_key_typed_into_a_name_or_a_note_does_not_leave_by_the_other_operations_or_the_panels() {
+    let mut m = MockState::single();
+    let site = &mut m.consoles[0].sites[0];
+    site.policies[1]["description"] = json!(format!("key {ENCODED_KEY}"));
+    site.devices[0]["name"] = json!(ENCODED_KEY);
+    site.clients[0]["name"] = json!(ENCODED_KEY);
+    site.legacy_portforward[0]["name"] = json!(ENCODED_KEY);
+    site.legacy_user[0]["name"] = json!(ENCODED_KEY);
+    let h = start(Opts::default().mock(m)).await;
+    let c = as_user(&h, READER).await;
+    let mut hidden = 0;
+    for (tool, args) in [
+        ("unifi_list_firewall_policies", json!({})),
+        ("unifi_list_devices", json!({})),
+        ("unifi_list_clients", json!({})),
+        ("unifi_list_networks", json!({})),
+        ("unifi_list_dhcp", json!({})),
+        ("unifi_show_panel", json!({"panel": "devices"})),
+        ("unifi_show_panel", json!({"panel": "clients"})),
+    ] {
+        let r = c
+            .call_tool(rmcp::model::CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone()))
+            .await
+            .unwrap();
+        // Everything that is sent, the drawing included.
+        let all = serde_json::to_string(&r).unwrap();
+        assert!(!all.contains(ENCODED_KEY), "{tool} {args}: {all}");
+        hidden += usize::from(all.contains("[hidden]"));
+    }
+    assert_eq!(hidden, 7, "each had one to hide");
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use unifi_client::extras::ThreatEndpoint;
+use unifi_client::redact;
 
 use crate::auth::{Caller, Tier};
 use crate::config::BIND_PREFIX;
@@ -63,6 +64,11 @@ pub(crate) fn bad(text: impl Into<String>) -> Out {
 
 impl From<UpErr> for Out {
     fn from(e: UpErr) -> Self {
+        // UniFi's own words can quote what it was asked about.
+        let e = match e {
+            UpErr::Status(s, b) if redact::holds_secret(&b) => UpErr::Status(s, redact::HIDDEN.into()),
+            e => e,
+        };
         Out {
             outcome: e.outcome(),
             text: e.to_string(),
@@ -70,8 +76,12 @@ impl From<UpErr> for Out {
     }
 }
 
+/// Every answer but `read_path`'s, which is cleaned before it is filtered, and `help`'s, which
+/// holds nothing from UniFi, goes through here. The rows have no field for a key, but names,
+/// descriptions and event details are free text.
 fn to_value<T: Serialize>(t: &T) -> ToolRes {
     let v = serde_json::to_value(t).map_err(|e| bad(format!("could not serialize the result: {e}")))?;
+    let v = redact::redact(v, false).value;
     if v.to_string().len() > MAX_BYTES {
         return Err(bad("The result is too large; lower limit or filter it."));
     }
@@ -781,6 +791,13 @@ pub struct Shown {
     pub data: Value,
 }
 
+/// The drawn rows skip `to_value`; a name is the only free text on them.
+fn clean_name(name: &mut String) {
+    if redact::holds_secret(name) {
+        *name = redact::HIDDEN.into();
+    }
+}
+
 pub async fn show_panel(st: &AppState, a: &PanelArgs) -> Result<Shown, Out> {
     let now = time::OffsetDateTime::now_utc();
     let read_at = rfc3339(now.unix_timestamp() * 1000);
@@ -804,11 +821,15 @@ pub async fn show_panel(st: &AppState, a: &PanelArgs) -> Result<Shown, Out> {
         }
         PanelKind::Devices => {
             let host = a.host_id.as_deref().map(str::trim).filter(|h| !h.is_empty());
-            (panels::devices(&st.unifi.devices(host).await?, &read_at), "devices")
+            let mut rows = st.unifi.devices(host).await?;
+            rows.iter_mut().for_each(|d| clean_name(&mut d.name));
+            (panels::devices(&rows, &read_at), "devices")
         }
         PanelKind::Clients => {
             let ids = resolve(st, &a.host_id, &a.site_id).await?;
-            (panels::clients(&st.unifi.clients(&ids).await?, &read_at), "clients")
+            let mut rows = st.unifi.clients(&ids).await?;
+            rows.iter_mut().for_each(|c| clean_name(&mut c.name));
+            (panels::clients(&rows, &read_at), "clients")
         }
     };
     let data = to_value(&PanelOut {
