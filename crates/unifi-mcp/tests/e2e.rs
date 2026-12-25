@@ -525,7 +525,163 @@ async fn threats_name_the_rule_severity_action_and_parties() {
         "{}",
         none.text
     );
-    assert!(h.mock.writes().iter().all(|(_, p, _)| p.contains("/system-log/all")));
+    assert!(
+        h.mock
+            .writes()
+            .iter()
+            .all(|(_, p, _)| p.contains("/system-log/all") || p.contains("/traffic-flows"))
+    );
+}
+
+#[tokio::test]
+async fn threats_take_the_rule_from_the_traffic_flows() {
+    let now = unix() * 1000;
+    let day = now - 86_400_000;
+    // The log entry is written minutes after the detection its INITIATOR_ID dates.
+    let id = |ms: i64| format!("{:08x}2829b069e1166df0", ms / 1000);
+    let ev = |n: &str, t: i64, detected: i64, src: Value, dst: Value| {
+        let mut p =
+            json!({"INITIATOR_ID": {"id": id(detected)}, "DEVICE": {"id": "02:00:00:00:00:fe", "name": "Gateway"}});
+        p.as_object_mut().unwrap().extend(src.as_object().unwrap().clone());
+        p.as_object_mut().unwrap().extend(dst.as_object().unwrap().clone());
+        json!({"id": n, "timestamp": t, "event": "THREAT_BLOCKED", "key": "THREAT_BLOCKED_V3", "subcategory": "SECURITY_INTRUSION_PREVENTION", "severity": "HIGH", "parameters": p})
+    };
+    let flow = |n: &str, t: i64, action: &str, risk: &str, src: Value, dst: Value, policies: Value| json!({"id": n, "time": t, "action": action, "risk": risk, "source": src, "destination": dst, "policies": policies});
+    let rule = |name: &str| json!([{"type": "FIREWALL", "internal_type": "CONNTRACK"}, {"type": "INTRUSION_PREVENTION", "internal_type": "SIGNATURE", "name": name, "ips_category": "EMERGING_DNS"}]);
+    let phone = json!({"client_name": "phone", "ip": "10.99.20.8", "mac": "02:00:00:00:00:0A", "port": 53224});
+    let resolver = json!({"client_name": "", "host_name": "", "ip": "203.0.113.53", "mac": "", "port": 53});
+
+    let mut m = MockState::two_by_two();
+    m.site_mut(A, A1).system_log = Some(vec![
+        // The reply was flagged, so the log's source is the flow's destination.
+        ev(
+            "reply",
+            now - 3_600_000,
+            now - 3_600_000 - 240_000,
+            json!({"SRC_IP": {"id": "203.0.113.53", "name": "203.0.113.53"}}),
+            json!({"DST_CLIENT": {"id": "02:00:00:00:00:0a", "hostname": "phone"}}),
+        ),
+        ev(
+            "nameless",
+            day,
+            day,
+            json!({"SRC_IP": {"id": "198.51.100.7"}}),
+            json!({"DST_CLIENT": {"id": "02:00:00:00:00:09", "hostname": "nas"}}),
+        ),
+    ]);
+    m.site_mut(A, A1).traffic_flows = Some(vec![
+        flow(
+            "f1",
+            now - 3_600_000 - 239_500,
+            "blocked",
+            "high",
+            phone.clone(),
+            resolver.clone(),
+            rule("Rule for this one"),
+        ),
+        // The same incident a few minutes on: neither its rule nor a second event.
+        flow(
+            "f2",
+            now - 3_600_000 - 60_000,
+            "blocked",
+            "high",
+            phone.clone(),
+            resolver.clone(),
+            rule("A later rule"),
+        ),
+        // Never written to the log.
+        flow(
+            "f3",
+            now - 7_200_000,
+            "allowed",
+            "medium",
+            json!({"client_name": "monitor", "ip": "10.99.30.11", "mac": "02:00:00:00:00:0b"}),
+            json!({"ip": "10.99.1.251", "mac": "02:00:00:00:00:0c", "client_name": "switch"}),
+            rule("Default community string"),
+        ),
+        // An ordinary flow, as a console that ignores the filter would send.
+        flow(
+            "f4",
+            day,
+            "blocked",
+            "low",
+            json!({"ip": "198.51.100.7"}),
+            json!({"ip": "10.99.10.9", "mac": "02:00:00:00:00:09"}),
+            json!([{"type": "FIREWALL", "name": "Block it"}]),
+        ),
+    ]);
+    let h = start(Opts::default().mock(m)).await;
+    let c = as_user(&h, READER).await;
+    let r = call(&c, "unifi_list_threats", t(A, A1)).await;
+    assert!(!r.is_error, "{}", r.text);
+    let v = &r.structured;
+    let ids: Vec<&str> = v["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["reply", "f3", "nameless"], "{v}");
+    assert_eq!(v["rules_note"], Value::Null);
+
+    let e = &v["events"][0];
+    assert_eq!(
+        (&e["rule"], &e["rule_from"]),
+        (&json!("Rule for this one"), &json!("flow"))
+    );
+    assert_eq!(
+        (&e["category"], &e["recorded_in"]),
+        (&json!("EMERGING_DNS"), &json!("security_log"))
+    );
+
+    let e = &v["events"][1];
+    assert_eq!(
+        (&e["rule"], &e["recorded_in"]),
+        (&json!("Default community string"), &json!("traffic_flows"))
+    );
+    assert_eq!(
+        (&e["action"], &e["severity"], &e["scope"]),
+        (&json!("detected"), &json!("MEDIUM"), &json!("internal"))
+    );
+    assert_eq!(
+        (&e["source"]["name"], &e["destination"]["name"]),
+        (&json!("monitor"), &json!("switch"))
+    );
+
+    // A firewall rule on a flow is not the intrusion rule.
+    assert_eq!(
+        (&v["events"][2]["rule"], &v["events"][2]["rule_from"]),
+        (&Value::Null, &Value::Null)
+    );
+
+    // The panel names the rule as well.
+    let p = call(
+        &c,
+        "unifi_show_panel",
+        json!({"panel": "threats", "host_id": A, "site_id": A1}),
+    )
+    .await;
+    assert!(p.text.contains("Rule for this one · Blocked"), "{}", p.text);
+    assert!(p.text.contains("Default community string"), "{}", p.text);
+}
+
+#[tokio::test]
+async fn threats_without_flows_are_still_listed_and_say_why_rules_are_missing() {
+    let now = unix() * 1000;
+    let mut m = MockState::single();
+    m.site_mut(A, A1).system_log = Some(vec![
+        json!({"id": "t1", "timestamp": now - 1000, "event": "THREAT_BLOCKED", "key": "THREAT", "severity": "high", "parameters": {}}),
+    ]);
+    let h = start(Opts::default().mock(m)).await;
+    let c = as_user(&h, READER).await;
+    let r = call(&c, "unifi_list_threats", json!({})).await;
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(r.structured["total"], 1);
+    assert!(
+        r.structured["rules_note"].as_str().unwrap().contains("traffic flows"),
+        "{}",
+        r.text
+    );
 }
 
 #[tokio::test]

@@ -181,6 +181,9 @@ fn singapore_day_boundaries_and_threat_summary() {
             local: true,
         },
         trigger: None,
+        trigger_from: None,
+        category: None,
+        recorded_in: "security_log",
         scope: "inbound".into(),
         details: Default::default(),
     };

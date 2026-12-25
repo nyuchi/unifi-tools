@@ -32,6 +32,8 @@ pub struct SiteData {
     pub legacy_user: Vec<Value>,
     /// Security log rows; `None` is a console without the log (404).
     pub system_log: Option<Vec<Value>>,
+    /// Traffic flows; `None` is a console without them (404).
+    pub traffic_flows: Option<Vec<Value>>,
 }
 
 pub struct Console {
@@ -152,6 +154,7 @@ fn site(id: &str, legacy: &str, display: &str, tag: &str, wl: u8, ap: u8) -> Sit
             json!({"mac": mac(0x61), "name": "roamer", "use_fixedip": false}),
         ],
         system_log: None,
+        traffic_flows: None,
     }
 }
 
@@ -316,6 +319,32 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
                         .cloned()
                         .collect();
                     reply(200, json!({"data": out, "total_page_count": rows.len().div_ceil(size)}))
+                }
+                ["v2", "api", "site", legacy, "traffic-flows"] if method == "POST" => {
+                    let Some(flows) = s.consoles[ci]
+                        .sites
+                        .iter()
+                        .find(|x| x.legacy == *legacy)
+                        .and_then(|x| x.traffic_flows.as_ref())
+                    else {
+                        return reply(404, json!({}));
+                    };
+                    let b: Value = serde_json::from_str(&body_s).unwrap_or(json!({}));
+                    // Like the console: every filter must be there as an array.
+                    if !b["risk"].is_array() || !b["except_for"].is_array() {
+                        return reply(400, json!({}));
+                    }
+                    let n = |k: &str| b[k].as_i64().unwrap_or(0);
+                    let (size, page) = (n("pageSize").max(1) as usize, n("pageNumber") as usize);
+                    let rows: Vec<&Value> = flows
+                        .iter()
+                        .filter(|r| (n("timestampFrom")..=n("timestampTo")).contains(&r["time"].as_i64().unwrap_or(0)))
+                        .collect();
+                    let out: Vec<Value> = rows.iter().skip(page * size).take(size).map(|r| (*r).clone()).collect();
+                    reply(
+                        200,
+                        json!({"data": out, "page_number": page, "has_next": rows.len() > (page + 1) * size}),
+                    )
                 }
                 _ => reply(404, json!({})),
             }
