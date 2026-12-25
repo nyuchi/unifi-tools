@@ -6,7 +6,7 @@
 
 Tools for UniFi networks, all in Rust, all through the official **Site Manager cloud API** (`https://api.ui.com`, one API key, many consoles and sites):
 
-- **MCP server** for AI clients: read tools, and gated, audited write tools (restart a device, power-cycle a PoE port, guest access, firewall bindings).
+- **MCP server** for AI clients: read tools, and gated, audited write tools (restart a device, power-cycle a PoE port, guest access, firewall bindings). In clients that support MCP Apps, `unifi_show_panel` draws threats, devices or connected clients as a panel in the conversation.
 - **Poller**: records latency, device up/down, clients, WAN rates, gateway load and service checks; alerts on transitions; serves Prometheus metrics.
 - **Dashboard** (Axum; pages are phase 2): the JSON API is live, the pages come next.
 - **`unifi-ops` CLI**: connection test, firewall bindings, VLAN baseline, monitoring checks and SNMPv3/IPFIX/syslog setup, history housekeeping.
@@ -42,7 +42,7 @@ Apple `container`: [docs/apple-container.md](docs/apple-container.md). Bare bina
 | Path                                                                                        | What                                                                             |
 | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `crates/unifi-client`                                                                       | the one UniFi client (Site Manager and connector APIs, rate limiter, zone logic) |
-| `crates/unifi-mcp`                                                                          | the MCP server (15 tools, three tiers)                                           |
+| `crates/unifi-mcp`                                                                          | the MCP server (16 tools, three tiers)                                           |
 | `crates/unifi-poller`                                                                       | the watchdog                                                                     |
 | `crates/unifi-history`                                                                      | tick model, day-file store, buckets, probes, threat summary                      |
 | `crates/unifi-monitoring`                                                                   | managed monitoring bindings, acceptance checks, SNMPv3/IPFIX/syslog              |

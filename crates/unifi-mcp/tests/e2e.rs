@@ -28,7 +28,7 @@ fn with(mut base: Value, extra: Value) -> Value {
 // ---- listing and annotations ------------------------------------------------------
 
 #[tokio::test]
-async fn lists_all_fifteen_tools_with_annotations_and_output_schemas() {
+async fn lists_all_sixteen_tools_with_annotations_and_output_schemas() {
     let h = start(Opts::default()).await;
     let client = as_user(&h, READER).await;
     let tools = client.list_all_tools().await.expect("tools/list");
@@ -37,7 +37,7 @@ async fn lists_all_fifteen_tools_with_annotations_and_output_schemas() {
     let mut want: Vec<String> = TOOLS.iter().map(|(n, _, _)| n.to_string()).collect();
     want.sort();
     assert_eq!(names, want);
-    assert_eq!(names.len(), 15);
+    assert_eq!(names.len(), 16);
     for tool in &tools {
         let v = serde_json::to_value(tool).unwrap();
         let write = TOOLS.iter().find(|(n, _, _)| *n == tool.name.as_ref()).unwrap().2;
@@ -165,7 +165,7 @@ async fn accepts_the_access_header_and_the_bearer_form() {
         connect(&h.mcp_url, None, &[("cf-access-jwt-assertion", &tok)]).await,
         connect(&h.mcp_url, Some(&tok), &[]).await,
     ] {
-        assert_eq!(client.list_all_tools().await.unwrap().len(), 15);
+        assert_eq!(client.list_all_tools().await.unwrap().len(), 16);
     }
 }
 
@@ -201,7 +201,7 @@ async fn public_endpoints_describe_the_server_without_secrets() {
         .await
         .unwrap();
     let about_v: Value = serde_json::from_str(&about).unwrap();
-    assert_eq!(about_v["tools"].as_array().unwrap().len(), 15);
+    assert_eq!(about_v["tools"].as_array().unwrap().len(), 16);
     assert_eq!(about_v["writes_enabled"], false);
     assert!(!about.contains(KEY));
     assert_eq!(
@@ -243,7 +243,7 @@ async fn an_unconfigured_server_fails_closed() {
 async fn starts_and_lists_tools_without_a_key_and_says_what_to_do() {
     let h = start(Opts::default().key(KeyMode::Missing)).await;
     let c = as_user(&h, READER).await;
-    assert_eq!(c.list_all_tools().await.unwrap().len(), 15);
+    assert_eq!(c.list_all_tools().await.unwrap().len(), 16);
     let r = call(&c, "unifi_api_status", json!({})).await;
     assert!(r.is_error);
     assert!(

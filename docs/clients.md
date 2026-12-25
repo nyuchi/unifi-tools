@@ -39,6 +39,8 @@ For an OAuth-protected remote server (Access or OIDC mode): `claude mcp add --tr
 
 Needs a public HTTPS URL and Access or OIDC mode (OAuth). Settings, Connectors, add a custom connector, URL `https://mcp.example.com/mcp`. Claude finds the OAuth metadata and your identity provider signs you in. Keep writes off (`UNIFI_WRITES_ENABLED=false`) until you trust the setup.
 
+These apps can also draw `unifi_show_panel` as a panel in the conversation (MCP Apps). Claude Code answers it in words.
+
 ## Codex CLI (`~/.codex/config.toml`)
 
 ```toml

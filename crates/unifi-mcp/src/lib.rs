@@ -9,6 +9,7 @@ pub mod check;
 pub mod config;
 pub mod mcp;
 pub mod metrics;
+pub mod panels;
 pub mod ratelimit;
 pub mod server;
 pub mod state;

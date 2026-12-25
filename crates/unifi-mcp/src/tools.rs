@@ -18,6 +18,7 @@ use unifi_client::extras::{MAX_THREAT_EVENTS, ThreatEndpoint};
 
 use crate::auth::{Caller, Tier};
 use crate::config::BIND_PREFIX;
+use crate::panels::{self, Panel};
 use crate::state::AppState;
 use crate::unifi::{
     ClientOut, DeviceOut, DhcpScopeOut, FixedIpOut, Ids, NetworkOut, PolicyOut, PortForwardOut, Target, UpErr, WlanOut,
@@ -39,6 +40,7 @@ pub const TOOLS: &[(&str, Tier, bool)] = &[
     ("unifi_list_firewall_zones", Tier::Read, false),
     ("unifi_list_dhcp", Tier::Read, false),
     ("unifi_list_threats", Tier::Read, false),
+    ("unifi_show_panel", Tier::Read, false),
     ("unifi_restart_device", Tier::Write, true),
     ("unifi_power_cycle_port", Tier::Write, true),
     ("unifi_guest_access", Tier::Write, true),
@@ -725,6 +727,102 @@ pub async fn threats(st: &AppState, a: &ThreatsArgs) -> ToolRes {
         by_action,
         newest_ms,
         truncated,
+    })
+}
+
+// ---- the visual panel --------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelKind {
+    /// Intrusion events: blocked or only seen, severity, rule, who to whom.
+    Threats,
+    /// Gateways, switches, access points and cameras, with what is offline first.
+    Devices,
+    /// What is connected now, by network.
+    Clients,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PanelArgs {
+    /// Which panel to draw: threats, devices or clients.
+    pub panel: PanelKind,
+    /// Console id from unifi_list_hosts. Optional when only one console exists; devices then covers every console.
+    pub host_id: Option<String>,
+    /// Site id from unifi_list_sites. Optional when the console has one site. Not used by devices.
+    pub site_id: Option<String>,
+    /// For threats: how many days back to read (1 to 30, default 7).
+    #[serde(default = "d7")]
+    #[schemars(range(min = 1, max = 30))]
+    pub days: u32,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct PanelOut {
+    pub panel: PanelKind,
+    pub title: String,
+    /// What the panel says at a glance.
+    pub summary: String,
+    /// The lines most worth a look (at most 10); clients: the count on each network.
+    pub highlights: Vec<String>,
+    /// UTC, RFC 3339.
+    pub read_at: String,
+}
+
+/// The panel for people, and the same facts in words and as data for clients that draw nothing.
+pub struct Shown {
+    pub panel: Panel,
+    pub text: String,
+    pub data: Value,
+}
+
+pub async fn show_panel(st: &AppState, a: &PanelArgs) -> Result<Shown, Out> {
+    let now = time::OffsetDateTime::now_utc();
+    let read_at = rfc3339(now.unix_timestamp() * 1000);
+    let (panel, full_list) = match a.panel {
+        PanelKind::Threats => {
+            let days = a.days.clamp(1, 30);
+            let v = threats(
+                st,
+                &ThreatsArgs {
+                    host_id: a.host_id.clone(),
+                    site_id: a.site_id.clone(),
+                    days,
+                    since_ms: None,
+                    include_firewall: false,
+                    limit: 200,
+                    offset: 0,
+                },
+            )
+            .await?;
+            (panels::threats(&v, days, &read_at), "unifi_list_threats")
+        }
+        PanelKind::Devices => {
+            let host = a.host_id.as_deref().map(str::trim).filter(|h| !h.is_empty());
+            (
+                panels::devices(&st.unifi.devices(host).await?, &read_at),
+                "unifi_list_devices",
+            )
+        }
+        PanelKind::Clients => {
+            let ids = resolve(st, &a.host_id, &a.site_id).await?;
+            (
+                panels::clients(&st.unifi.clients(&ids).await?, &read_at),
+                "unifi_list_clients",
+            )
+        }
+    };
+    let data = to_value(&PanelOut {
+        panel: a.panel,
+        title: panel.title.clone(),
+        summary: panel.summary.clone(),
+        highlights: panel.attention.clone(),
+        read_at,
+    })?;
+    Ok(Shown {
+        text: panel.text(full_list),
+        panel,
+        data,
     })
 }
 
