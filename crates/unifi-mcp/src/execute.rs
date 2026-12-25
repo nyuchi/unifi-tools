@@ -535,7 +535,7 @@ async fn read_path(st: &AppState, a: &ReadPathArgs) -> ToolRes {
                 "This console has nothing at {} (404). An id may be wrong, or its version lacks the path; help {{\"operation\": \"read_path\"}} lists useful ones.",
                 a.path.trim()
             )),
-            UpErr::KeyRejected(403) => tools::refused("UniFi refused this path (403): the API key may not read it.", "denied"),
+            UpErr::KeyRejected(403) => tools::refused("UniFi refused this path (403). The API key may not read it, or api.ui.com passes on only integration/v1 paths.", "denied"),
             e => e.into(),
         })?;
 

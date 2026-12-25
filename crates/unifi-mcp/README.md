@@ -9,35 +9,35 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 
 ## Tools (2, or 3 with changes switched on)
 
-| Tool               | Tier  | What                                                                                                        |
-| ------------------ | ----- | ----------------------------------------------------------------------------------------------------------- |
-| `unifi_execute`    | read  | run one read operation; it can change nothing                                                               |
-| `unifi_show_panel` | read  | a visual panel: threats, devices or connected clients                                                       |
+| Tool               | Tier  | What                                                                                                          |
+| ------------------ | ----- | ------------------------------------------------------------------------------------------------------------- |
+| `unifi_execute`    | read  | run one read operation; it can change nothing                                                                 |
+| `unifi_show_panel` | read  | a visual panel: threats, devices or connected clients                                                         |
 | `unifi_change`     | write | run one of five changes; listed only with `UNIFI_WRITES_ENABLED=true` (firewall bindings need the admin tier) |
 
 `unifi_execute` and `unifi_change` both take `{"operation": NAME, "arguments": {...}}`. They are two tools so that allowing the first in a client never allows a change.
 
-| Operation of `unifi_execute` | What                                                                          |
-| ---------------------------- | ----------------------------------------------------------------------------- |
-| `help`                       | every operation; with `{"operation": NAME}`, its arguments in full            |
-| `status`                     | connectivity, key check, counts of consoles, sites, devices                   |
-| `hosts`, `sites`             | every console the key sees, and every site with its `host_id`                 |
-| `devices`                    | devices across all consoles (or `host_id`), paged                             |
-| `clients`                    | connected clients of one site, paged                                          |
-| `networks`                   | networks/VLANs, SSIDs (never passphrases), port forwards                      |
-| `firewall_policies`          | policies with zones and order; `bindings_only`, paged                         |
-| `firewall_zones`             | zones and their networks                                                      |
-| `dhcp`                       | DHCP scopes and fixed-IP reservations                                         |
-| `threats`                    | intrusion events: rule, severity, action, source, paged                       |
-| `read_path`                  | any other path of the console's Network application, as UniFi answers it      |
+| Operation of `unifi_execute` | What                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------ |
+| `help`                       | every operation; with `{"operation": NAME}`, its arguments in full       |
+| `status`                     | connectivity, key check, counts of consoles, sites, devices              |
+| `hosts`, `sites`             | every console the key sees, and every site with its `host_id`            |
+| `devices`                    | devices across all consoles (or `host_id`), paged                        |
+| `clients`                    | connected clients of one site, paged                                     |
+| `networks`                   | networks/VLANs, SSIDs (never passphrases), port forwards                 |
+| `firewall_policies`          | policies with zones and order; `bindings_only`, paged                    |
+| `firewall_zones`             | zones and their networks                                                 |
+| `dhcp`                       | DHCP scopes and fixed-IP reservations                                    |
+| `threats`                    | intrusion events: rule, severity, action, source, paged                  |
+| `read_path`                  | any other path of the console's Network application, as UniFi answers it |
 
-| Operation of `unifi_change` | Tier  | What                                      |
-| --------------------------- | ----- | ----------------------------------------- |
-| `restart_device`            | write | restart a device by MAC                   |
-| `power_cycle_port`          | write | power-cycle one PoE port                  |
-| `guest_access`              | write | authorize or revoke guest access          |
-| `firewall_binding_add`      | admin | create one `bind: <label>` ALLOW policy   |
-| `firewall_binding_remove`   | admin | delete the `bind: <label>` policy         |
+| Operation of `unifi_change` | Tier  | What                                    |
+| --------------------------- | ----- | --------------------------------------- |
+| `restart_device`            | write | restart a device by MAC                 |
+| `power_cycle_port`          | write | power-cycle one PoE port                |
+| `guest_access`              | write | authorize or revoke guest access        |
+| `firewall_binding_add`      | admin | create one `bind: <label>` ALLOW policy |
+| `firewall_binding_remove`   | admin | delete the `bind: <label>` policy       |
 
 All tools declare `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, a title and an `outputSchema`; results are bounded (lists take `limit` up to 200 and `offset`; a result over 90 KB is refused). Field names are snake_case (`product_line`, `connected_at`). An argument an operation does not have is an error, never ignored.
 
@@ -47,7 +47,7 @@ The earlier tool names (`unifi_api_status`, `unifi_list_devices`, `unifi_restart
 
 `{"path": "api/s/{site}/stat/health"}`. The server puts the site in; `help` with `{"operation": "read_path"}` lists useful paths. What it may ask is decided in `crates/unifi-client/src/raw.rs` and tested there:
 
-- **One place.** Only the resolved console, only its Network application, and only three families: `integration/v1/...` (documented by Ubiquiti), and `api/s/{site}/...` and `v2/api/site/{site}/...`, which the console's own pages use and which can differ between versions. No full URL, `..`, percent-encoding or other application. Redirects are not followed.
+- **One place.** Only the resolved console, only its Network application, and only three families: `integration/v1/...` (documented by Ubiquiti), and `api/s/{site}/...` and `v2/api/site/{site}/...`, which the console's own pages use and which can differ between versions. Users reported in November 2026 that `api.ui.com` answers 403 for the last two; with `UNIFI_LOCAL` the console itself is asked. No full URL, `..`, percent-encoding or other application. Redirects are not followed.
 - **Read only.** The request is a `GET`; there is no way to name a method. Under `api/s/{site}` only `stat`, `rest`, `list`, `get`, `cnt` and `self` can be asked, never `cmd`. A body is accepted only for a fixed list of searches that UniFi takes as `POST` (traffic flows, the system log, `stat/report` and the like).
 - **No secrets.** Values of fields whose name says key, password, passphrase, secret, token, community or voucher code, every `x_` field, and values that look like keys come back as `[hidden]` (`crates/unifi-client/src/redact.rs`). This happens before `fields` and `find`, so a search cannot confirm one. A secret typed into a free-text note is not recognised.
 - **Short.** `fields` keeps only the named fields (`port_table.poe_power` goes into lists), `find` keeps rows with a text, `limit` and `offset` page. An answer stops at about 40 KB and says how to go on.
