@@ -8,7 +8,7 @@
 //! and passwords are hidden there before an answer gets here.
 //!
 //! The two tools are apart so that allowing the first in a client can never
-//! allow a change. `unifi_change` runs the same five gated operations as before
+//! allow a change. `unifi_change` runs gated operations
 //! and is listed only where changes are switched on.
 
 use std::sync::Arc;
@@ -145,6 +145,18 @@ pub const OPS: &[Op] = &[
         Tier::Admin,
         "Delete the policy named `bind: <label>`; no other policy can be touched.",
         in_schema::<tools::BindRemoveArgs>,
+    ),
+    change(
+        "allow_list_add",
+        Tier::Admin,
+        "Put one address on the intrusion-prevention allow list: its traffic is no longer checked, for any device.",
+        in_schema::<tools::AllowListArgs>,
+    ),
+    change(
+        "allow_list_remove",
+        Tier::Admin,
+        "Take one address off the intrusion-prevention allow list, so that its traffic is checked again.",
+        in_schema::<tools::AllowListArgs>,
     ),
 ];
 
@@ -377,6 +389,8 @@ pub async fn run_change(st: &AppState, c: &Caller, name: &str, args: &Map<String
         "guest_access" => tools::guest_access(st, c, &parse(o, args)?).await,
         "firewall_binding_add" => tools::binding_add(st, c, &parse(o, args)?).await,
         "firewall_binding_remove" => tools::binding_remove(st, c, &parse(o, args)?).await,
+        "allow_list_add" => tools::allow_list_add(st, c, &parse(o, args)?).await,
+        "allow_list_remove" => tools::allow_list_remove(st, c, &parse(o, args)?).await,
         _ => Err(bad("This change is not available.")),
     }
 }

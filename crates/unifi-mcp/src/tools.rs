@@ -2,7 +2,7 @@
 //! and the logic that maps each tool onto the UniFi client.
 //!
 //! Reads need the read tier (every verified identity). The write tools need
-//! the write tier (firewall bindings: admin), `UNIFI_WRITES_ENABLED=true`,
+//! the write tier (firewall bindings and the allow list: admin), `UNIFI_WRITES_ENABLED=true`,
 //! `confirm: true` (or `dry_run: true`, which changes nothing), and are
 //! rate limited and audited. Firewall changes only ever touch policies whose
 //! name starts with `bind: `.
@@ -14,6 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use unifi_client::allow_list::{AllowStep, listable};
 use unifi_client::extras::ThreatEndpoint;
 use unifi_client::redact;
 
@@ -857,7 +858,8 @@ pub struct WriteOut {
     pub dry_run: bool,
     pub action: String,
     pub detail: String,
-    /// The policy that would be, or was, created or the policies removed.
+    /// The policy that would be, or was, created or the policies removed; for the allow list,
+    /// the entry, the list as it becomes and the change that undoes it.
     pub plan: Option<Value>,
 }
 
@@ -1221,4 +1223,90 @@ pub async fn binding_remove(st: &AppState, c: &Caller, a: &BindRemoveArgs) -> To
         format!("Removed {} policy named \"{name}\".", hits.len()),
         Some(plan),
     )
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AllowListArgs {
+    /// Console id from the hosts operation (required, no default).
+    pub host_id: String,
+    /// Site id from the sites operation (required, no default).
+    pub site_id: String,
+    /// One IPv4 address, e.g. "192.0.2.10". No ranges.
+    #[schemars(length(max = 40))]
+    pub address: String,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// Add one address to the intrusion-prevention allow list, or take it off.
+async fn allow_list(st: &AppState, c: &Caller, a: &AllowListArgs, step: AllowStep) -> ToolRes {
+    let (tool, action, back) = match step {
+        AllowStep::Add => ("unifi_allow_list_add", "ALLOW_LIST_ADD", "allow_list_remove"),
+        AllowStep::Remove => ("unifi_allow_list_remove", "ALLOW_LIST_REMOVE", "allow_list_add"),
+    };
+    require(st, c, tool, Tier::Admin)?;
+    explicit(&a.host_id, &a.site_id)?;
+    let ip = listable(&a.address).map_err(bad)?;
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "address": ip.to_string(), "dry_run": a.dry_run});
+    write_gate(st, c, tool, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let plan = if a.dry_run {
+        st.unifi.plan_allow_change(&ids, step, ip).await?
+    } else {
+        let r = st.unifi.allow_change(&ids, step, ip).await;
+        audit_result(st, c, tool, r.is_ok(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "address": ip.to_string(), "changed": r.as_ref().ok().map(|p| &p.changed), "error": r.as_ref().err().map(|e| e.outcome())})).await;
+        r?
+    };
+    let detail = match (step, a.dry_run) {
+        (AllowStep::Add, true) if is_private(ip) => format!(
+            "{ip} would go on the allow list. It is a private address, so UniFi would stop checking everything this device sends and receives, attacks from it included."
+        ),
+        (AllowStep::Add, true) => format!(
+            "{ip} would go on the allow list. UniFi would stop checking and blocking traffic to and from it, for every device on the site."
+        ),
+        (AllowStep::Add, false) => {
+            format!(
+                "{ip} is on the allow list: UniFi no longer checks traffic to and from it. Read back and confirmed."
+            )
+        }
+        (AllowStep::Remove, true) => {
+            format!("{ip} would come off the allow list. UniFi would check its traffic again and may block it.")
+        }
+        (AllowStep::Remove, false) => {
+            format!("{ip} is off the allow list: UniFi checks its traffic again. Read back and confirmed.")
+        }
+    };
+    let one_way = plan.changed.iter().any(|e| e["direction"] != "both");
+    let detail = if step == AllowStep::Remove && one_way {
+        format!("{detail} It was listed for one direction only; the undo lists it for both.")
+    } else {
+        detail
+    };
+    let entries = |l: &[Value]| -> Vec<Value> {
+        l.iter()
+            .map(|e| json!({"mode": e["mode"], "value": e["value"], "direction": e["direction"]}))
+            .collect()
+    };
+    write_out(
+        &ids,
+        a.dry_run,
+        action,
+        detail,
+        Some(json!({
+            "entry": entries(&plan.changed),
+            "list_before": entries(&plan.before),
+            "list_after": entries(&plan.after),
+            "undo": {"operation": back, "arguments": {"host_id": ids.host, "site_id": ids.site, "address": ip.to_string()}},
+        })),
+    )
+}
+
+pub async fn allow_list_add(st: &AppState, c: &Caller, a: &AllowListArgs) -> ToolRes {
+    allow_list(st, c, a, AllowStep::Add).await
+}
+
+pub async fn allow_list_remove(st: &AppState, c: &Caller, a: &AllowListArgs) -> ToolRes {
+    allow_list(st, c, a, AllowStep::Remove).await
 }

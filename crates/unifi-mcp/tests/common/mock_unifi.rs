@@ -34,6 +34,20 @@ pub struct SiteData {
     pub system_log: Option<Vec<Value>>,
     /// Traffic flows; `None` is a console without them (404).
     pub traffic_flows: Option<Vec<Value>>,
+    /// The settings section with the allow list; `None` is a console without it.
+    pub ips_suppression: Option<Value>,
+}
+
+/// How a console takes a change to a setting.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Settings {
+    Saves,
+    /// 403: the account behind the key may only read.
+    Refuses,
+    /// 200 with `rc: error`.
+    SaysError,
+    /// Says ok and loses the suppressed signatures.
+    LosesAlerts,
 }
 
 pub struct Console {
@@ -52,6 +66,7 @@ pub struct MockState {
     pub next_id: u32,
     /// Answers for other paths under `api/s/{site}/`, on every site.
     pub extra: Vec<(String, Value)>,
+    pub settings: Settings,
 }
 
 impl MockState {
@@ -80,6 +95,7 @@ impl MockState {
             throttle: 0,
             next_id: 1,
             extra: vec![],
+            settings: Settings::Saves,
         }
     }
 
@@ -158,6 +174,12 @@ fn site(id: &str, legacy: &str, display: &str, tag: &str, wl: u8, ap: u8) -> Sit
         ],
         system_log: None,
         traffic_flows: None,
+        ips_suppression: Some(
+            json!({"_id": format!("s-{t}-ips"), "key": "ips_suppression", "site_id": format!("ls-{t}"),
+            "alerts": [{"id": 2_100_498, "gid": 1, "type": "all", "category": "emerging-scan", "signature": "ET SCAN made up"}],
+            "whitelist": [{"mode": "ip", "value": "198.51.100.7", "direction": "both"}, {"mode": "subnet", "value": "192.0.2.0/28", "direction": "src"}],
+            "x_later": "kept-as-it-is"}),
+        ),
     }
 }
 
@@ -285,11 +307,33 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
                     }
                 }
                 ["api", "s", legacy, what @ ..] => {
-                    let Some(site) = s.consoles[ci].sites.iter().find(|x| x.legacy == *legacy) else {
+                    let settings = s.settings;
+                    let Some(site) = s.consoles[ci].sites.iter_mut().find(|x| x.legacy == *legacy) else {
                         return reply(404, json!({}));
                     };
                     if let Some((_, v)) = s.extra.iter().find(|(p, _)| *p == what.join("/")) {
                         return reply(200, v.clone());
+                    }
+                    match (method.as_str(), what) {
+                        ("GET", ["rest", "setting", "ips_suppression"]) => {
+                            return reply(200, json!({"data": site.ips_suppression.iter().collect::<Vec<_>>()}));
+                        }
+                        // Like the console: what is sent replaces the whole section.
+                        ("POST", ["set", "setting", "ips_suppression"]) => {
+                            let mut new: Value = serde_json::from_str(&body_s).unwrap_or(json!({}));
+                            match settings {
+                                Settings::Refuses => return reply(403, json!({"meta": {"rc": "error"}})),
+                                Settings::SaysError => {
+                                    return reply(200, json!({"meta": {"rc": "error", "msg": "api.err.Invalid"}}));
+                                }
+                                Settings::LosesAlerts => new["alerts"] = json!([]),
+                                Settings::Saves => {}
+                            }
+                            site.ips_suppression = Some(new.clone());
+                            return reply(200, json!({"meta": {"rc": "ok"}, "data": [new]}));
+                        }
+                        ("GET", _) => {}
+                        _ => return reply(404, json!({})),
                     }
                     let rows = match what {
                         ["stat", "sta"] => &site.legacy_sta,

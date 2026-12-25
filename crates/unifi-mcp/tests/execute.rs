@@ -103,7 +103,7 @@ async fn help_lists_every_read_explains_each_and_mentions_changes_only_when_they
     let c = as_user(&on, READER).await;
     let r = ask(&c, "help", json!({})).await;
     assert_eq!(r.structured["changes"]["tool"], "unifi_change");
-    assert_eq!(r.structured["changes"]["operations"].as_array().unwrap().len(), 5);
+    assert_eq!(r.structured["changes"]["operations"].as_array().unwrap().len(), 7);
     assert!(!ask(&c, "help", json!({"operation": "restart_device"})).await.is_error);
 }
 
@@ -174,7 +174,7 @@ async fn execute_never_changes_anything_whoever_asks_and_whatever_the_switch_say
         for o in OPS.iter().filter(|o| o.change) {
             let args = json!({"host_id": A, "site_id": A1, "mac": "02:00:41:31:00:01", "port": 4, "client_id": "c-a1-2",
                 "authorize": true, "label": "10.99.20.10 -> 10.99.10.11:4310", "client_ip": "10.99.20.10",
-                "server_ip": "10.99.10.12", "ports": [22], "confirm": true});
+                "server_ip": "10.99.10.12", "ports": [22], "address": "203.0.113.9", "confirm": true});
             let r = ask(&c, o.name, args).await;
             assert!(r.is_error && r.text.contains("only reads"), "{}: {}", o.name, r.text);
             assert_eq!(r.text.contains("switched off"), !on, "{}", r.text);
@@ -497,4 +497,173 @@ async fn read_path_is_rate_limited_like_every_read() {
     assert!(!ask(&c, "help", json!({})).await.is_error);
     let r = ask(&c, "read_path", args).await;
     assert!(r.is_error && r.text.contains("rate limit"), "{}", r.text);
+}
+
+// ---- the allow list ----------------------------------------------------------------------
+
+fn allow(address: &str, extra: Value) -> Value {
+    let mut a = json!({"host_id": A, "site_id": A1, "address": address});
+    a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    a
+}
+
+/// The audit file, once it holds `n` lines: the last one can land just after the reply.
+async fn audited(h: &Harness, n: usize) -> Vec<Value> {
+    for _ in 0..100 {
+        if h.audit_lines().len() >= n {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    h.audit_lines()
+}
+
+fn section(h: &Harness, console: usize, site: usize) -> Value {
+    h.mock.state.lock().unwrap().consoles[console].sites[site]
+        .ips_suppression
+        .clone()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_allow_list_is_previewed_changed_read_back_and_undone() {
+    let h = start(Opts::writes()).await;
+    let c = as_user(&h, ADMIN).await;
+    let (before, others) = (section(&h, 0, 0), (section(&h, 0, 1), section(&h, 1, 0)));
+
+    let r = change(&c, "allow_list_add", allow("203.0.113.9", json!({"dry_run": true}))).await;
+    assert!(!r.is_error, "{}", r.text);
+    let entry = json!({"mode": "ip", "value": "203.0.113.9", "direction": "both"});
+    assert_eq!(r.structured["dry_run"], true);
+    assert_eq!(r.structured["plan"]["entry"], json!([entry]));
+    assert_eq!(r.structured["plan"]["list_before"], before["whitelist"]);
+    assert_eq!(r.structured["plan"]["list_after"].as_array().unwrap().len(), 3);
+    assert!(h.mock.writes().is_empty() && h.audit_lines().is_empty());
+
+    let r = change(&c, "allow_list_add", allow("203.0.113.9", json!({"confirm": true}))).await;
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(r.structured["dry_run"], false);
+    let w = h.mock.writes();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(
+        (w[0].0.as_str(), w[0].1.as_str()),
+        (
+            "POST",
+            "/v1/connector/consoles/console-a/network/api/s/default/set/setting/ips_suppression"
+        )
+    );
+    // The one entry is new; the others, the signatures and an unknown field are as they were.
+    let mut want = before.clone();
+    want["whitelist"].as_array_mut().unwrap().push(entry.clone());
+    assert_eq!(section(&h, 0, 0), want);
+    assert_eq!(
+        (section(&h, 0, 1), section(&h, 1, 0)),
+        others,
+        "no other site is touched"
+    );
+    let lines = audited(&h, 2).await;
+    assert_eq!(
+        (&lines[0]["event"], &lines[1]["event"]),
+        (&json!("attempt"), &json!("ok"))
+    );
+    assert_eq!(lines[0]["detail"]["address"], "203.0.113.9");
+    assert_eq!(lines[1]["detail"]["changed"], json!([entry]));
+    // A field that may hold a secret goes back to UniFi whole and is never shown.
+    assert!(!format!("{} {}", r.text, r.structured).contains("kept-as-it-is"));
+
+    // Twice is not an entry more.
+    let again = change(&c, "allow_list_add", allow("203.0.113.9", json!({"confirm": true}))).await;
+    assert!(
+        again.is_error && again.text.contains("already on the allow list"),
+        "{}",
+        again.text
+    );
+    assert_eq!(h.mock.writes().len(), 1);
+
+    // The undo is in the answer, ready to run.
+    let undo = &r.structured["plan"]["undo"];
+    let mut args = undo["arguments"].clone();
+    args["confirm"] = json!(true);
+    let r = change(&c, undo["operation"].as_str().unwrap(), args).await;
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(section(&h, 0, 0), before);
+}
+
+#[tokio::test]
+async fn only_an_admin_and_only_one_address_can_change_the_allow_list() {
+    let h = start(Opts::writes()).await;
+    for who in [READER, WRITER] {
+        let c = as_user(&h, who).await;
+        for op in ["allow_list_add", "allow_list_remove"] {
+            let r = change(&c, op, allow("203.0.113.9", json!({"confirm": true}))).await;
+            assert!(r.is_error && r.text.contains("unifi:admin"), "{who}: {}", r.text);
+        }
+    }
+    let c = as_user(&h, ADMIN).await;
+    for bad in [
+        "0.0.0.0/0",
+        "0.0.0.0",
+        "203.0.113.0/24",
+        "::/0",
+        "any",
+        "255.255.255.255",
+        "",
+    ] {
+        for op in ["allow_list_add", "allow_list_remove"] {
+            let r = change(&c, op, allow(bad, json!({"confirm": true}))).await;
+            assert!(r.is_error, "{op} {bad}: {}", r.text);
+        }
+    }
+    let r = change(&c, "allow_list_add", allow("203.0.113.9", json!({}))).await;
+    assert!(r.is_error && r.text.contains("confirm: true"), "{}", r.text);
+    let r = change(&c, "allow_list_add", json!({"address": "203.0.113.9", "confirm": true})).await;
+    assert!(r.is_error && r.text.contains("host_id"), "{}", r.text);
+    let r = change(&c, "allow_list_remove", allow("192.0.2.3", json!({"confirm": true}))).await;
+    assert!(r.is_error && r.text.contains("not on the allow list"), "{}", r.text);
+    assert!(h.mock.writes().is_empty(), "{:?}", h.mock.writes());
+    // One of the user's own devices: allowed, and the preview says what it means.
+    let r = change(&c, "allow_list_add", allow("10.99.20.10", json!({"dry_run": true}))).await;
+    assert!(!r.is_error && r.text.contains("everything this device"), "{}", r.text);
+}
+
+#[tokio::test]
+async fn an_allow_list_change_that_did_not_work_is_never_called_done() {
+    use mock_unifi::Settings;
+    for (settings, says) in [
+        (Settings::Refuses, "may read but not change"),
+        (Settings::SaysError, "api.err.Invalid"),
+        (Settings::LosesAlerts, "alerts"),
+    ] {
+        let mut m = MockState::two_by_two();
+        m.settings = settings;
+        let h = start(Opts::writes().mock(m)).await;
+        let c = as_user(&h, ADMIN).await;
+        let r = change(&c, "allow_list_add", allow("203.0.113.9", json!({"confirm": true}))).await;
+        assert!(r.is_error && r.text.contains(says), "{}", r.text);
+        assert_eq!(audited(&h, 2).await[1]["event"], "failed");
+        assert_eq!(h.mock.writes().len(), 1, "one try, no repair on its own");
+    }
+    let mut m = MockState::two_by_two();
+    m.site_mut(A, A1).ips_suppression = None;
+    let h = start(Opts::writes().mock(m)).await;
+    let c = as_user(&h, ADMIN).await;
+    let r = change(&c, "allow_list_add", allow("203.0.113.9", json!({"confirm": true}))).await;
+    assert!(
+        r.is_error && r.text.contains("does not show an allow list"),
+        "{}",
+        r.text
+    );
+    assert!(h.mock.writes().is_empty());
+}
+
+#[tokio::test]
+async fn allow_list_changes_at_the_same_moment_keep_each_other() {
+    let h = start(Opts::writes()).await;
+    let c = as_user(&h, ADMIN).await;
+    let add = |a: &'static str| change(&c, "allow_list_add", allow(a, json!({"confirm": true})));
+    let (x, y, z) = tokio::join!(add("203.0.113.1"), add("203.0.113.2"), add("203.0.113.3"));
+    for r in [x, y, z] {
+        assert!(!r.is_error, "{}", r.text);
+    }
+    assert_eq!(section(&h, 0, 0)["whitelist"].as_array().unwrap().len(), 5);
 }

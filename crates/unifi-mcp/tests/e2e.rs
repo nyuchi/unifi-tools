@@ -773,6 +773,8 @@ async fn writes_are_blocked_unless_the_switch_is_on_but_dry_run_previews() {
             "unifi_firewall_binding_remove",
             json!({"label": "10.99.20.10 -> 10.99.10.11:4310"}),
         ),
+        ("unifi_allow_list_add", json!({"address": "203.0.113.9"})),
+        ("unifi_allow_list_remove", json!({"address": "198.51.100.7"})),
     ];
     for (tool, a) in &tools {
         let r = call(&admin, tool, with(with(t(A, A1), a.clone()), json!({"confirm": true}))).await;
