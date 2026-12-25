@@ -42,7 +42,7 @@ Apple `container`: [docs/apple-container.md](docs/apple-container.md). Bare bina
 | Path                                                                                        | What                                                                             |
 | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `crates/unifi-client`                                                                       | the one UniFi client (Site Manager and connector APIs, rate limiter, zone logic) |
-| `crates/unifi-mcp`                                                                          | the MCP server (14 tools, three tiers)                                           |
+| `crates/unifi-mcp`                                                                          | the MCP server (15 tools, three tiers)                                           |
 | `crates/unifi-poller`                                                                       | the watchdog                                                                     |
 | `crates/unifi-history`                                                                      | tick model, day-file store, buckets, probes, threat summary                      |
 | `crates/unifi-monitoring`                                                                   | managed monitoring bindings, acceptance checks, SNMPv3/IPFIX/syslog              |

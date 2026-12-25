@@ -62,7 +62,10 @@ Cloudflare):
 2. For the MCP server, a **separate** Access application for the paths `/mcp` (Managed OAuth on, the same
    Allow policy, dynamic client registration allowing the callback URLs of your MCP clients) and
    `/.well-known` (a Bypass policy so the OAuth discovery documents are public). Set `ACCESS_AUD` of
-   `unifi-mcp` to the audience tag of the `/mcp` application.
+   `unifi-mcp` to the audience tag of the `/mcp` application. Set the grant under `oauth_configuration`
+   to a short access token and a long session, as Cloudflare advises for agents:
+   `"grant": {"access_token_lifetime": "15m", "session_duration": "720h"}`. Access checks its policy again
+   at every refresh. With `24h` the connector signs itself out a day after every sign-in.
 
 Check from outside the network: `POST /mcp` without a token answers `401`, and
 `/.well-known/cloudflare-access-protected-resource/mcp` returns a JSON document naming your team domain.

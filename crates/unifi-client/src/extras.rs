@@ -3,7 +3,7 @@
 //! events, and raw calls for the operator scripts. Field names are camelCase so
 //! the JSON matches what the dashboard has always consumed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use reqwest::Method;
@@ -156,6 +156,26 @@ pub struct ThreatEvent {
     pub trigger: Option<String>,
     /// `internal`, `inbound`, `outbound` or `external`.
     pub scope: String,
+    /// The console's other named parameters (for an intrusion event: the rule,
+    /// category or signature), by the console's own names. Firmware versions
+    /// name these differently, so they are passed on rather than guessed at.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub details: BTreeMap<String, String>,
+}
+
+impl ThreatEvent {
+    /// What the console did, read from the event and its key: `blocked`,
+    /// `detected` (seen, not stopped) or `unknown`.
+    pub fn action(&self) -> &'static str {
+        let has = |w: &str| self.event.to_uppercase().contains(w) || self.key.to_uppercase().contains(w);
+        if has("BLOCK") {
+            "blocked"
+        } else if has("DETECT") {
+            "detected"
+        } else {
+            "unknown"
+        }
+    }
 }
 
 pub use crate::net::is_private_address;
@@ -193,6 +213,31 @@ fn threat_endpoint(params: &Value, side: &str) -> ThreatEndpoint {
         mac: None,
         local: false,
     }
+}
+
+/// Longest detail value kept, in characters, and most details per event.
+const MAX_DETAIL: usize = 200;
+const MAX_DETAILS: usize = 12;
+
+/// Parameters other than the two endpoints and the trigger, as text.
+fn threat_details(params: &Value) -> BTreeMap<String, String> {
+    let Some(m) = params.as_object() else {
+        return BTreeMap::new();
+    };
+    m.iter()
+        .filter(|(k, _)| !k.starts_with("SRC_") && !k.starts_with("DST_") && k.as_str() != "TRIGGER")
+        .filter_map(|(k, v)| {
+            let text = match v {
+                Value::String(t) => t.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Object(_) => os(v, "name").or_else(|| os(v, "id"))?,
+                _ => return None,
+            };
+            let text: String = text.trim().chars().take(MAX_DETAIL).collect();
+            (!text.is_empty()).then(|| (k.chars().take(64).collect(), text))
+        })
+        .take(MAX_DETAILS)
+        .collect()
 }
 
 fn internal(e: &ThreatEndpoint) -> bool {
@@ -234,12 +279,16 @@ pub fn normalize_threat(row: &Value) -> ThreatEvent {
             (false, false) => "external",
         }
         .into(),
+        details: threat_details(&params),
         src,
         dst,
     }
 }
 
 const MAX_THREAT_PAGES: i64 = 10;
+const THREAT_PAGE_SIZE: i64 = 100;
+/// The most events [`Unifi::security_events`] reads; a result this long may be cut.
+pub const MAX_THREAT_EVENTS: usize = (MAX_THREAT_PAGES * THREAT_PAGE_SIZE) as usize;
 
 fn stat_from(d: &Value) -> DeviceStat {
     let sys = d.get("system-stats").cloned().unwrap_or(Value::Null);
@@ -402,7 +451,7 @@ impl Unifi {
         let mut pages = 1i64;
         let mut page = 0i64;
         while page < pages.min(MAX_THREAT_PAGES) {
-            let body = json!({"timestampFrom": from, "timestampTo": to, "categories": ["SECURITY"], "pageNumber": page, "pageSize": 100});
+            let body = json!({"timestampFrom": from, "timestampTo": to, "categories": ["SECURITY"], "pageNumber": page, "pageSize": THREAT_PAGE_SIZE});
             let v = self
                 .send(Some(&ids.host), Method::POST, &path, &[], Some(&body))
                 .await?;

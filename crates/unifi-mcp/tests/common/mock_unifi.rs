@@ -30,6 +30,8 @@ pub struct SiteData {
     pub legacy_wlanconf: Vec<Value>,
     pub legacy_portforward: Vec<Value>,
     pub legacy_user: Vec<Value>,
+    /// Security log rows; `None` is a console without the log (404).
+    pub system_log: Option<Vec<Value>>,
 }
 
 pub struct Console {
@@ -149,6 +151,7 @@ fn site(id: &str, legacy: &str, display: &str, tag: &str, wl: u8, ap: u8) -> Sit
             json!({"mac": mac(0x60), "name": format!("{tag}-printer"), "use_fixedip": true, "fixed_ip": format!("10.99.{wl}.60"), "network_id": format!("ln-{t}-wl")}),
             json!({"mac": mac(0x61), "name": "roamer", "use_fixedip": false}),
         ],
+        system_log: None,
     }
 }
 
@@ -286,6 +289,33 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
                         _ => return reply(404, json!({})),
                     };
                     reply(200, json!({"data": rows}))
+                }
+                ["v2", "api", "site", legacy, "system-log", "all"] if method == "POST" => {
+                    let Some(log) = s.consoles[ci]
+                        .sites
+                        .iter()
+                        .find(|x| x.legacy == *legacy)
+                        .and_then(|x| x.system_log.as_ref())
+                    else {
+                        return reply(404, json!({}));
+                    };
+                    let b: Value = serde_json::from_str(&body_s).unwrap_or(json!({}));
+                    let n = |k: &str| b[k].as_i64().unwrap_or(0);
+                    let rows: Vec<Value> = log
+                        .iter()
+                        .filter(|r| {
+                            (n("timestampFrom")..=n("timestampTo")).contains(&r["timestamp"].as_i64().unwrap_or(0))
+                        })
+                        .cloned()
+                        .collect();
+                    let size = n("pageSize").max(1) as usize;
+                    let out: Vec<Value> = rows
+                        .iter()
+                        .skip(n("pageNumber") as usize * size)
+                        .take(size)
+                        .cloned()
+                        .collect();
+                    reply(200, json!({"data": out, "total_page_count": rows.len().div_ceil(size)}))
                 }
                 _ => reply(404, json!({})),
             }

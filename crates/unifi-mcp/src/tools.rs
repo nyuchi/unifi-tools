@@ -7,11 +7,14 @@
 //! rate limited and audited. Firewall changes only ever touch policies whose
 //! name starts with `bind: `.
 
+use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use unifi_client::extras::{MAX_THREAT_EVENTS, ThreatEndpoint};
 
 use crate::auth::{Caller, Tier};
 use crate::config::BIND_PREFIX;
@@ -35,6 +38,7 @@ pub const TOOLS: &[(&str, Tier, bool)] = &[
     ("unifi_list_firewall_policies", Tier::Read, false),
     ("unifi_list_firewall_zones", Tier::Read, false),
     ("unifi_list_dhcp", Tier::Read, false),
+    ("unifi_list_threats", Tier::Read, false),
     ("unifi_restart_device", Tier::Write, true),
     ("unifi_power_cycle_port", Tier::Write, true),
     ("unifi_guest_access", Tier::Write, true),
@@ -574,6 +578,153 @@ pub async fn dhcp(st: &AppState, a: &PageArgs) -> ToolRes {
         offset: a.offset,
         has_more,
         next_offset,
+    })
+}
+
+fn d7() -> u32 {
+    7
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ThreatsArgs {
+    /// Console id from unifi_list_hosts. Optional when only one console exists.
+    pub host_id: Option<String>,
+    /// Site id from unifi_list_sites. Optional when the console has one site.
+    pub site_id: Option<String>,
+    /// How many days back to read (1 to 30, default 7).
+    #[serde(default = "d7")]
+    #[schemars(range(min = 1, max = 30))]
+    pub days: u32,
+    /// Only events after this time, in epoch milliseconds (an earlier answer's `newest_ms`), for "anything new?" checks.
+    pub since_ms: Option<i64>,
+    /// Also return firewall blocks and other security events. Default false: intrusion events only.
+    #[serde(default)]
+    pub include_firewall: bool,
+    /// Maximum events to return (1 to 200, default 100), newest first.
+    #[serde(default = "d100")]
+    #[schemars(range(min = 1, max = 200))]
+    pub limit: u32,
+    /// Events to skip, for paging.
+    #[serde(default)]
+    pub offset: u32,
+}
+
+#[derive(Clone, Serialize, JsonSchema)]
+pub struct ThreatPartyOut {
+    pub name: String,
+    pub ip: Option<String>,
+    pub mac: Option<String>,
+    /// True when the console knows it as one of the site's own clients or devices.
+    pub local: bool,
+}
+
+#[derive(Clone, Serialize, JsonSchema)]
+pub struct ThreatOut {
+    pub id: String,
+    /// UTC, RFC 3339.
+    pub time: String,
+    pub time_ms: i64,
+    /// The console's event type, e.g. THREAT_BLOCKED.
+    pub event: String,
+    /// ips (intrusion detection or prevention), firewall or other.
+    pub kind: String,
+    /// blocked, detected (seen, not stopped) or unknown.
+    pub action: String,
+    /// The console's severity, upper case; UNKNOWN when it gave none.
+    pub severity: String,
+    /// The rule or policy that matched, when the console names it.
+    pub rule: Option<String>,
+    /// internal, inbound, outbound or external.
+    pub scope: String,
+    pub source: ThreatPartyOut,
+    pub destination: ThreatPartyOut,
+    /// Other fields the console attached (signature, category), under its own names.
+    pub details: BTreeMap<String, String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ThreatsOut {
+    pub events: Vec<ThreatOut>,
+    pub total: usize,
+    pub count: usize,
+    pub offset: u32,
+    pub has_more: bool,
+    pub next_offset: Option<usize>,
+    /// Matching events by severity.
+    pub by_severity: BTreeMap<String, usize>,
+    /// Matching events by action (blocked, detected, unknown).
+    pub by_action: BTreeMap<String, usize>,
+    /// Time of the newest matching event; pass it as since_ms next time. Null when there are none.
+    pub newest_ms: Option<i64>,
+    /// True when the log held more events than one call reads: older ones are missing. Ask for fewer days.
+    pub truncated: bool,
+}
+
+fn threat_party(e: ThreatEndpoint) -> ThreatPartyOut {
+    ThreatPartyOut {
+        name: e.label,
+        ip: e.ip,
+        mac: e.mac,
+        local: e.local,
+    }
+}
+
+fn rfc3339(ms: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000))
+        .ok()
+        .and_then(|d| d.format(&time::format_description::well_known::Rfc3339).ok())
+        .unwrap_or_default()
+}
+
+pub async fn threats(st: &AppState, a: &ThreatsArgs) -> ToolRes {
+    let ids = resolve(st, &a.host_id, &a.site_id).await?;
+    let all = match st.unifi.security_events(&ids, a.days.clamp(1, 30)).await {
+        // An empty list would read as "no threats", so say plainly that nothing was read.
+        Err(UpErr::NotFound(_)) | Err(UpErr::Status(405, _)) => {
+            return Err(bad(
+                "This console does not offer its security log to the API (older UniFi Network versions do not), so threats could not be read. This does not mean there were none.",
+            ));
+        }
+        r => r?,
+    };
+    let truncated = all.len() >= MAX_THREAT_EVENTS;
+    let rows: Vec<ThreatOut> = all
+        .into_iter()
+        .filter(|e| a.include_firewall || e.kind == "ips")
+        .filter(|e| a.since_ms.is_none_or(|s| e.t > s))
+        .map(|e| ThreatOut {
+            time: rfc3339(e.t),
+            time_ms: e.t,
+            action: e.action().to_string(),
+            id: e.id,
+            event: e.event,
+            kind: e.kind,
+            severity: e.severity,
+            rule: e.trigger,
+            scope: e.scope,
+            source: threat_party(e.src),
+            destination: threat_party(e.dst),
+            details: e.details,
+        })
+        .collect();
+    let (mut by_severity, mut by_action) = (BTreeMap::new(), BTreeMap::new());
+    for r in &rows {
+        *by_severity.entry(r.severity.clone()).or_insert(0) += 1;
+        *by_action.entry(r.action.clone()).or_insert(0) += 1;
+    }
+    let newest_ms = rows.first().map(|r| r.time_ms);
+    let (events, total, count, has_more, next_offset) = page(&rows, a.limit.clamp(1, 200), a.offset);
+    to_value(&ThreatsOut {
+        events,
+        total,
+        count,
+        offset: a.offset,
+        has_more,
+        next_offset,
+        by_severity,
+        by_action,
+        newest_ms,
+        truncated,
     })
 }
 
