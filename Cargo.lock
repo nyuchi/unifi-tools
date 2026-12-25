@@ -2166,6 +2166,8 @@ dependencies = [
  "bundu-access-jwt",
  "bundu-static-tokens",
  "jsonwebtoken",
+ "mzizi-roots",
+ "mzizi-tokens",
  "rand",
  "reqwest 0.12.28",
  "rmcp",

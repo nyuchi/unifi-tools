@@ -8,7 +8,7 @@ UniFi tooling in Rust: an MCP server, a poller, a dashboard, an operator CLI and
 
 ## Rules
 
-- **Rust only.** No JavaScript, TypeScript, Node, npm or Astro anywhere. Dashboard pages are server-rendered Axum with Mzizi Roots components; no JS build step.
+- **Rust only.** No JavaScript, TypeScript, Node, npm or Astro anywhere. Dashboard pages are server-rendered Axum with Mzizi Roots components; no JS build step. One exception: `crates/unifi-mcp/src/panels/bridge.js`, the MCP Apps handshake, which a sandboxed panel cannot do without a script. It has no dependency and no build step and draws nothing; everything a panel shows is rendered in Rust. Do not add a second script or grow that one into a renderer.
 - **Live networks are not test fixtures.** Never call a real UniFi console or Site Manager from tests or tools you run here. Use the fakes in `tests/`. Do not run write tools.
 - **Secrets.** Never print, log, commit or paste a key or token. Keys are files (`UNIFI_API_KEY_FILE`). `.env` is local only; `.env.example` holds placeholders.
 - **Nothing personal.** Only RFC 5737 ranges, `10.99.0.0/16` for fictional private ranges, and `example.com`. `cargo test -p unifi-ops --test scan` must pass.

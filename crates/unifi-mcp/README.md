@@ -7,7 +7,7 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 - Authorization: three cumulative tiers, `read < write < admin`, decided on the server from the token's `email`.
 - Status: tested against a fake UniFi (two consoles with two sites each). **No live call has been made**; the current key is rejected (HTTP 401) and must be rotated first.
 
-## Tools (15)
+## Tools (16)
 
 | Tool                            | Tier  | What                                                        |
 | ------------------------------- | ----- | ----------------------------------------------------------- |
@@ -21,6 +21,7 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 | `unifi_list_firewall_zones`     | read  | zones and their networks                                    |
 | `unifi_list_dhcp`               | read  | DHCP scopes and fixed-IP reservations                       |
 | `unifi_list_threats`            | read  | intrusion events: rule, severity, action, source, paged     |
+| `unifi_show_panel`              | read  | a visual panel: threats, devices or connected clients       |
 | `unifi_restart_device`          | write | restart a device by MAC                                     |
 | `unifi_power_cycle_port`        | write | power-cycle one PoE port                                    |
 | `unifi_guest_access`            | write | authorize or revoke guest access                            |
@@ -28,6 +29,16 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 | `unifi_firewall_binding_remove` | admin | delete the `bind: <label>` policy                           |
 
 All tools declare `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, a title and an `outputSchema`; results are bounded (lists take `limit` up to 200 and `offset`; a result over 90 KB is refused). Field names are snake_case (`product_line`, `connected_at`).
+
+### Panels (MCP Apps)
+
+`unifi_show_panel` (`panel`: `threats`, `devices` or `clients`) is drawn inside the conversation by clients that support the [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) extension. Every other client gets the same answer in words, with the summary as structured data.
+
+- Only this tool draws. The list tools stay plain, so a lookup or a repeated check never puts a panel in the way.
+- The markup is rendered here, in Rust, from Mzizi components and tokens (`src/panels/`), and travels in the result's `_meta`, which is not meant for the model. Names from the network are escaped by the renderer.
+- The page, `ui://unifi/panel.html`, loads nothing from outside, stores nothing and holds no network data. Its only script, `src/panels/bridge.js`, is the MCP Apps handshake.
+- Some hosts drop `_meta`. The page then asks the tool once more, and failing that shows the answer in words.
+- To look at the panels with made-up data: `cargo run -p unifi-mcp --example panel_preview -- <folder>`.
 
 ### Consoles and sites
 
