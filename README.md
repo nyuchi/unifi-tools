@@ -6,7 +6,7 @@
 
 Tools for UniFi networks, all in Rust, all through the official **Site Manager cloud API** (`https://api.ui.com`, one API key, many consoles and sites):
 
-- **MCP server** for AI clients: read tools, and gated, audited write tools (restart a device, power-cycle a PoE port, guest access, firewall bindings). In clients that support MCP Apps, `unifi_show_panel` draws threats, devices or connected clients as a panel in the conversation.
+- **MCP server** for AI clients: one tool, `unifi_execute`, that reads anything the console knows and can change nothing, and gated, audited changes in a tool of their own (restart a device, power-cycle a PoE port, guest access, firewall bindings) that is listed only when switched on. In clients that support MCP Apps, `unifi_show_panel` draws threats, devices or connected clients as a panel in the conversation.
 - **Poller**: records latency, device up/down, clients, WAN rates, gateway load and service checks; alerts on transitions; serves Prometheus metrics.
 - **Dashboard** (Axum; pages are phase 2): the JSON API is live, the pages come next.
 - **`unifi-ops` CLI**: connection test, firewall bindings, VLAN baseline, monitoring checks and SNMPv3/IPFIX/syslog setup, history housekeeping.

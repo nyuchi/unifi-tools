@@ -47,10 +47,10 @@ pub struct Panel {
 
 impl Panel {
     /// The answer for a client that draws no panel, and for the model.
-    pub fn text(&self, full_list: &str) -> String {
+    pub fn text(&self, operation: &str) -> String {
         let mut out = vec![self.summary.clone()];
         out.extend(self.attention.iter().map(|a| format!("- {a}")));
-        out.push(format!("Every row is in {full_list}."));
+        out.push(format!("Every row: unifi_execute, operation {operation}."));
         out.join("\n")
     }
 }
@@ -524,7 +524,7 @@ struct Group<'a> {
     count: usize,
 }
 
-/// `v` is the answer of `unifi_list_threats`, newest event first.
+/// `v` is the answer of the `threats` operation, newest event first.
 pub fn threats(v: &Value, days: u32, read_at: &str) -> Panel {
     let s = |v: &'_ Value, p: &str| v.pointer(p).and_then(Value::as_str).unwrap_or("").to_string();
     let n = |p: &str| v.pointer(p).and_then(Value::as_u64).unwrap_or(0) as usize;

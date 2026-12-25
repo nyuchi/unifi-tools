@@ -81,7 +81,7 @@ Cloudflare and never get an Access token. Remove that record, or the login callb
 
 ## 5. Add it to Claude
 
-Settings → Connectors → Add custom connector, URL `https://<hostname>/mcp`. Start with `unifi_api_status`.
+Settings → Connectors → Add custom connector, URL `https://<hostname>/mcp`. Start with `unifi_execute`, operation `status`.
 
 ## 6. Rollback
 

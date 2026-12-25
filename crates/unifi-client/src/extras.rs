@@ -474,7 +474,7 @@ pub struct SecurityEvents {
 }
 
 /// The array filters a traffic-flow query must carry, empty meaning no filter.
-const FLOW_FILTERS: [&str; 27] = [
+pub(crate) const FLOW_FILTERS: [&str; 27] = [
     "risk",
     "action",
     "direction",

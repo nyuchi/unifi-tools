@@ -14,6 +14,15 @@ fn answers() -> Vec<String> {
         .collect()
 }
 
+async fn ask(c: &Client, operation: &str, arguments: Value) -> Res {
+    call(
+        c,
+        "unifi_execute",
+        json!({"operation": operation, "arguments": arguments}),
+    )
+    .await
+}
+
 fn s(v: &Value) -> String {
     match v {
         Value::String(x) => x.clone(),
@@ -30,26 +39,12 @@ async fn the_ten_evaluation_answers_hold() {
 
     let h = start(Opts::default()).await;
     let c = as_user(&h, READER).await;
-    // Every tool used here is read-only.
+    // Only the tool that reads is needed.
     let tools = c.list_all_tools().await.unwrap();
-    let ro = |n: &str| {
-        serde_json::to_value(tools.iter().find(|t| t.name == n).unwrap()).unwrap()["annotations"]["readOnlyHint"]
-            == json!(true)
-    };
-    for n in [
-        "unifi_list_hosts",
-        "unifi_list_sites",
-        "unifi_list_devices",
-        "unifi_list_clients",
-        "unifi_list_networks",
-        "unifi_list_firewall_policies",
-        "unifi_list_dhcp",
-        "unifi_api_status",
-    ] {
-        assert!(ro(n), "{n}");
-    }
+    let execute = serde_json::to_value(tools.iter().find(|t| t.name == "unifi_execute").unwrap()).unwrap();
+    assert_eq!(execute["annotations"]["readOnlyHint"], json!(true));
 
-    let hosts = call(&c, "unifi_list_hosts", json!({})).await.structured;
+    let hosts = ask(&c, "hosts", json!({})).await.structured;
     let home = hosts["hosts"]
         .as_array()
         .unwrap()
@@ -68,7 +63,7 @@ async fn the_ten_evaluation_answers_hold() {
         .as_str()
         .unwrap()
         .to_string();
-    let sites = call(&c, "unifi_list_sites", json!({})).await.structured;
+    let sites = ask(&c, "sites", json!({})).await.structured;
     let site_id = |host: &str, name: &str| -> String {
         // The console's own site names come from its connector; the cloud list carries them as meta.desc.
         sites["sites"]
@@ -86,7 +81,7 @@ async fn the_ten_evaluation_answers_hold() {
     let mut got: Vec<String> = vec![];
     got.push(s(&hosts["count"]));
     got.push(s(&sites["count"]));
-    let devices = call(&c, "unifi_list_devices", json!({})).await.structured;
+    let devices = ask(&c, "devices", json!({})).await.structured;
     let offline_host = devices["devices"]
         .as_array()
         .unwrap()
@@ -114,11 +109,11 @@ async fn the_ten_evaluation_answers_hold() {
             .count()
             .to_string(),
     );
-    let cl = call(&c, "unifi_list_clients", t(&home, &site_id(&home, "Default")))
+    let cl = ask(&c, "clients", t(&home, &site_id(&home, "Default")))
         .await
         .structured;
     got.push(s(&cl["clients"][0]["vlan"]));
-    let net = call(&c, "unifi_list_networks", t(&office, &site_id(&office, "HQ")))
+    let net = ask(&c, "networks", t(&office, &site_id(&office, "HQ")))
         .await
         .structured;
     got.push(
@@ -130,7 +125,7 @@ async fn the_ten_evaluation_answers_hold() {
             .count()
             .to_string(),
     );
-    let net = call(&c, "unifi_list_networks", t(&home, &site_id(&home, "Default")))
+    let net = ask(&c, "networks", t(&home, &site_id(&home, "Default")))
         .await
         .structured;
     got.push(s(&net["port_forwards"]
@@ -139,7 +134,7 @@ async fn the_ten_evaluation_answers_hold() {
         .iter()
         .find(|p| p["name"] == "A1 web")
         .unwrap()["forward_to"]));
-    let pol = call(&c, "unifi_list_firewall_policies", {
+    let pol = ask(&c, "firewall_policies", {
         let mut a = t(&home, &site_id(&home, "Default"));
         a["bindings_only"] = json!(true);
         a
@@ -147,18 +142,14 @@ async fn the_ten_evaluation_answers_hold() {
     .await
     .structured;
     got.push(s(&pol["total"]));
-    let d = call(&c, "unifi_list_dhcp", t(&office, &site_id(&office, "Annex")))
-        .await
-        .structured;
+    let d = ask(&c, "dhcp", t(&office, &site_id(&office, "Annex"))).await.structured;
     got.push(s(&d["fixed_ips"]
         .as_array()
         .unwrap()
         .iter()
         .find(|f| f["name"].as_str().unwrap().ends_with("printer"))
         .unwrap()["fixed_ip"]));
-    let d = call(&c, "unifi_list_dhcp", t(&office, &site_id(&office, "HQ")))
-        .await
-        .structured;
+    let d = ask(&c, "dhcp", t(&office, &site_id(&office, "HQ"))).await.structured;
     got.push(s(&d["scopes"]
         .as_array()
         .unwrap()

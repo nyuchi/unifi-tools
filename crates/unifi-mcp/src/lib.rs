@@ -7,6 +7,7 @@
 pub mod audit;
 pub mod check;
 pub mod config;
+pub mod execute;
 pub mod mcp;
 pub mod metrics;
 pub mod panels;
