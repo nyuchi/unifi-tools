@@ -1,7 +1,7 @@
 //! Writes the panels with made-up data, to look at them without a network or a server:
-//! `cargo run -p unifi-mcp --example panel_preview -- <folder>`.
+//! `cargo run -p unifi-mcp --example panel_preview`.
 //!
-//! For each panel: `<name>-<theme>.html`, the page as it stands once its result has arrived, and
+//! In `target/panels`, for each panel: `<name>-<theme>.html`, the page as it stands once its result has arrived, and
 //! `<name>.html.txt`, the bare markup the tool result carries. `page.html` is the page itself.
 
 use std::path::Path;
@@ -53,8 +53,7 @@ fn client(n: u8) -> ClientOut {
 }
 
 fn main() -> std::io::Result<()> {
-    let out = std::env::args().nth(1).unwrap_or_else(|| "target/panels".into());
-    let out = Path::new(&out);
+    let out = Path::new("target/panels");
     std::fs::create_dir_all(out)?;
     let event = |id: u8, action: &str, severity: &str, rule: Option<&str>, from: &str, to: &str| {
         json!({"id": id, "time": format!("2026-01-15T0{}:12:00Z", 9 - id % 9), "event": "THREAT_BLOCKED", "action": action,

@@ -38,7 +38,7 @@ All tools declare `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorl
 - The markup is rendered here, in Rust, from Mzizi components and tokens (`src/panels/`), and travels in the result's `_meta`, which is not meant for the model. Names from the network are escaped by the renderer.
 - The page, `ui://unifi/panel.html`, loads nothing from outside, stores nothing and holds no network data. Its only script, `src/panels/bridge.js`, is the MCP Apps handshake.
 - Some hosts drop `_meta`. The page then asks the tool once more, and failing that shows the answer in words.
-- To look at the panels with made-up data: `cargo run -p unifi-mcp --example panel_preview -- <folder>`.
+- To look at the panels with made-up data: `cargo run -p unifi-mcp --example panel_preview` (it writes to `target/panels`).
 
 ### Consoles and sites
 

@@ -15,7 +15,12 @@
   let asked = false;
   let context = {};
 
-  const post = (m) => window.parent.postMessage({ jsonrpc: "2.0", ...m }, "*");
+  // Speak only to the page that framed this one, where the browser says which that is. A host may
+  // have no web origin (a phone app does not), and then MCP Apps leaves only "any". Nothing sent
+  // from here is private: the handshake, the panel's size and the arguments the host gave it.
+  const framer = window.location.ancestorOrigins?.[0] ?? "";
+  const target = framer.startsWith("https://") ? framer : "*";
+  const post = (m) => window.parent.postMessage({ jsonrpc: "2.0", ...m }, target);
   const ask = (method, params) =>
     new Promise((ok, fail) => {
       const id = next++;
