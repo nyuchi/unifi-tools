@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use unifi_client::extras::{MAX_THREAT_EVENTS, ThreatEndpoint};
+use unifi_client::extras::ThreatEndpoint;
 
 use crate::auth::{Caller, Tier};
 use crate::config::BIND_PREFIX;
@@ -636,6 +636,12 @@ pub struct ThreatOut {
     pub severity: String,
     /// The rule or policy that matched, when the console names it.
     pub rule: Option<String>,
+    /// How the rule was found: log (the entry names it) or flow (taken from the traffic flow between the same two parties nearest in time, so very likely but not certain). Null without a rule.
+    pub rule_from: Option<String>,
+    /// The console's category for the rule, when it gives one.
+    pub category: Option<String>,
+    /// security_log, or traffic_flows for a match the console's security log has no entry for.
+    pub recorded_in: String,
     /// internal, inbound, outbound or external.
     pub scope: String,
     pub source: ThreatPartyOut,
@@ -660,6 +666,8 @@ pub struct ThreatsOut {
     pub newest_ms: Option<i64>,
     /// True when the log held more events than one call reads: older ones are missing. Ask for fewer days.
     pub truncated: bool,
+    /// Why rules may be missing: the traffic flows that name them could not be read in full. Null when they were.
+    pub rules_note: Option<String>,
 }
 
 fn threat_party(e: ThreatEndpoint) -> ThreatPartyOut {
@@ -680,7 +688,7 @@ fn rfc3339(ms: i64) -> String {
 
 pub async fn threats(st: &AppState, a: &ThreatsArgs) -> ToolRes {
     let ids = resolve(st, &a.host_id, &a.site_id).await?;
-    let all = match st.unifi.security_events(&ids, a.days.clamp(1, 30)).await {
+    let log = match st.unifi.security_events(&ids, a.days.clamp(1, 30)).await {
         // An empty list would read as "no threats", so say plainly that nothing was read.
         Err(UpErr::NotFound(_)) | Err(UpErr::Status(405, _)) => {
             return Err(bad(
@@ -689,8 +697,9 @@ pub async fn threats(st: &AppState, a: &ThreatsArgs) -> ToolRes {
         }
         r => r?,
     };
-    let truncated = all.len() >= MAX_THREAT_EVENTS;
-    let rows: Vec<ThreatOut> = all
+    let (truncated, rules_note) = (log.truncated, log.flows_problem);
+    let rows: Vec<ThreatOut> = log
+        .events
         .into_iter()
         .filter(|e| a.include_firewall || e.kind == "ips")
         .filter(|e| a.since_ms.is_none_or(|s| e.t > s))
@@ -703,6 +712,9 @@ pub async fn threats(st: &AppState, a: &ThreatsArgs) -> ToolRes {
             kind: e.kind,
             severity: e.severity,
             rule: e.trigger,
+            rule_from: e.trigger_from.map(str::to_string),
+            category: e.category,
+            recorded_in: e.recorded_in.to_string(),
             scope: e.scope,
             source: threat_party(e.src),
             destination: threat_party(e.dst),
@@ -727,6 +739,7 @@ pub async fn threats(st: &AppState, a: &ThreatsArgs) -> ToolRes {
         by_action,
         newest_ms,
         truncated,
+        rules_note,
     })
 }
 

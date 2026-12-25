@@ -653,6 +653,12 @@ pub fn threats(v: &Value, days: u32, read_at: &str) -> Panel {
             )],
         ));
     }
+    // Only when a row is left without its rule: otherwise nothing is missing.
+    if let Some(note) = v.get("rules_note").and_then(Value::as_str)
+        && events.iter().any(|e| s(e, "/rule").is_empty())
+    {
+        body.push(el("p", "meta", vec![t(note.to_string())]));
+    }
     Panel {
         html: frame("threats", "Threats", &summary, body, read_at),
         title: "Threats".into(),
