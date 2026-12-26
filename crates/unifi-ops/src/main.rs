@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use unifi_client::tls::install_crypto_provider;
 use unifi_ops::common::{Ctx, Exit, Res};
-use unifi_ops::{checks, history, net};
+use unifi_ops::{checks, history, keys, net};
 
 /// Operator tooling for the home network. Reads UNIFI_API_KEY_FILE or
 /// UNIFI_API_KEY (and the rest of the UniFi settings) from the environment and
@@ -68,6 +68,18 @@ enum Cmd {
         #[arg(default_value = "")]
         label: String,
     },
+    /// Named API keys: list, add NAME, remove NAME, rename NAME NEW. Restart the service after.
+    Keys {
+        action: String,
+        name: Option<String>,
+        new_name: Option<String>,
+        /// The key file the service reads.
+        #[arg(long, default_value = keys::DEFAULT_FILE)]
+        file: PathBuf,
+        /// Where a new key is tested.
+        #[arg(long, default_value = "https://api.ui.com")]
+        api: String,
+    },
     /// Housekeeping of the poller history: stats, compact or prune.
     History {
         action: String,
@@ -101,6 +113,32 @@ async fn run(cli: Cli) -> Res {
         }
         Cmd::Healthcheck { url } => unifi_ops::history::healthcheck(&url).await,
         Cmd::Token { action, tier, label } => unifi_ops::history::token(&action, &tier, &label),
+        Cmd::Keys {
+            action,
+            name,
+            new_name,
+            file,
+            api,
+        } => match (action.as_str(), name, new_name) {
+            ("list", None, None) => {
+                for n in keys::list(&file)? {
+                    println!("{n}");
+                }
+                Ok(())
+            }
+            ("add", Some(n), None) => {
+                let seen = keys::add(&file, &api, &n, &keys::read_key()?).await?;
+                println!("added \"{n}\"; it sees: {}", seen.join(", "));
+                println!("restart the service to use it: systemctl restart unifi-mcp");
+                Ok(())
+            }
+            ("remove", Some(n), None) => keys::remove(&file, &n),
+            ("rename", Some(n), Some(to)) => keys::rename(&file, &n, &to),
+            _ => Err(Exit::new(
+                2,
+                "usage: unifi-ops keys list | add NAME | remove NAME | rename NAME NEW",
+            )),
+        },
         Cmd::History {
             action,
             dir,

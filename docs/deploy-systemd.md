@@ -17,3 +17,16 @@ curl -s http://127.0.0.1:4311/healthz
 The units use `LoadCredential` for the key, `DynamicUser`-free static users (works in unprivileged containers), `ProtectSystem=strict`, an empty capability set and a system-call filter. If one hardening line fails in an unprivileged container, comment out that line and note it.
 
 Roll back by reinstalling the previous binary and `systemctl restart`. Writes off at once: `UNIFI_WRITES_ENABLED=false`.
+
+## API keys
+
+The key file may hold several keys, one `name: key` per line. A key made inside a UniFi Fabric sees only that Fabric, so add one for each:
+
+```sh
+unifi-ops keys add office      # asks for the key, tests it, saves it
+unifi-ops keys list            # names only
+unifi-ops keys remove office
+systemctl restart unifi-mcp    # the service reads its own copy of the file, made at start
+```
+
+Use `--file` for a key file other than `/etc/unifi-mcp/secrets/unifi-api-key`.

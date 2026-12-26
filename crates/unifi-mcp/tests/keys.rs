@@ -38,7 +38,7 @@ async fn ask(h: &Harness, operation: &str, arguments: Value) -> Res {
 
 #[tokio::test]
 async fn consoles_of_every_key_are_listed_and_each_is_read_with_its_own_key() {
-    let h = with_keys(&format!("# home\n{KEY}\n\n# fabric\n{SECOND}\n")).await;
+    let h = with_keys(&format!("# home\n{KEY}\n\n# fabric\noffice: {SECOND}\n")).await;
 
     let hosts = ask(&h, "hosts", json!({})).await;
     assert!(!hosts.is_error, "{}", hosts.text);
@@ -54,16 +54,23 @@ async fn consoles_of_every_key_are_listed_and_each_is_read_with_its_own_key() {
     assert_eq!(status.structured["site_count"], 4, "{}", status.text);
     assert_eq!(status.structured["key_count"], 2, "{}", status.text);
     assert_eq!(status.structured["key_errors"], json!([]), "{}", status.text);
+    assert_eq!(
+        status.structured["key_names"],
+        json!(["key-1", "office"]),
+        "{}",
+        status.text
+    );
+    assert!(!status.text.contains(SECOND), "{}", status.text);
 }
 
 #[tokio::test]
 async fn a_rejected_key_is_named_by_position_and_the_others_still_work() {
-    let h = with_keys(&format!("{KEY}\nrevoked-key\n")).await;
+    let h = with_keys(&format!("{KEY}\nold: revoked-key\n")).await;
     let status = ask(&h, "status", json!({})).await;
     assert!(!status.is_error, "{}", status.text);
     assert_eq!(status.structured["host_count"], 1, "{}", status.text);
     let errors = status.structured["key_errors"].to_string();
-    assert!(errors.contains("key 2 of 2"), "{errors}");
+    assert!(errors.contains("key \\\"old\\\""), "{errors}");
     assert!(!status.text.contains("revoked-key"), "{}", status.text);
 }
 

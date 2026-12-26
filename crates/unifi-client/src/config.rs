@@ -50,24 +50,47 @@ impl std::fmt::Debug for KeySource {
 }
 
 impl KeySource {
-    /// The keys, one per line; blank lines and `#` comments are skipped. A key made inside a
-    /// UniFi Fabric sees only that Fabric, so seeing everything can take several.
-    pub async fn keys(&self) -> Result<Vec<String>, String> {
+    /// The named keys, one per line (see [`parse_keys`]). A key made inside a UniFi Fabric sees
+    /// only that Fabric, so seeing everything can take several.
+    pub async fn keys(&self) -> Result<Vec<(String, String)>, String> {
         let raw = match self {
             KeySource::File(f) => f.read().await?,
             KeySource::Inline(v) => v.clone(),
         };
-        let keys: Vec<String> = raw
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(str::to_string)
-            .collect();
-        if keys.is_empty() {
-            return Err("the key file holds no key".into());
-        }
-        Ok(keys)
+        parse_keys(&raw)
     }
+}
+
+/// A key's name: 1 to 32 ASCII letters, digits, `-` or `_`.
+pub fn valid_key_name(n: &str) -> bool {
+    (1..=32).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// `name: key` or a bare `key` per line (named `key-N`); blank lines and `#` comments are skipped.
+/// Errors give the line number, never its content.
+pub fn parse_keys(raw: &str) -> Result<Vec<(String, String)>, String> {
+    let mut keys: Vec<(String, String)> = Vec::new();
+    for (i, line) in raw.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (name, key) = match line.split_once(':') {
+            Some((n, k)) => (n.trim().to_string(), k.trim()),
+            None => (format!("key-{}", keys.len() + 1), line),
+        };
+        if !valid_key_name(&name) || key.is_empty() {
+            return Err(format!("line {} of the key file is not `name: key`", i + 1));
+        }
+        if keys.iter().any(|(n, _)| *n == name) {
+            return Err(format!("line {} of the key file repeats a name", i + 1));
+        }
+        keys.push((name, key.to_string()));
+    }
+    if keys.is_empty() {
+        return Err("the key file holds no key".into());
+    }
+    Ok(keys)
 }
 
 /// Prefix of every firewall policy the service-binding tools may create or delete.
