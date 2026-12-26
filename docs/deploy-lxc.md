@@ -13,6 +13,22 @@ console access.
 
 Put the key in a file, never in the repository, a shell history or a chat.
 
+## 0b. Or talk to one console directly
+
+If the container can reach your console's address, a key made on the console itself (Network →
+Settings → Integrations) works without the cloud. Set:
+
+- `UNIFI_BASE_URL=https://<console address>`
+- `UNIFI_LOCAL=true`
+- `UNIFI_CERT_SHA256=<fingerprint>`: the SHA-256 of the console's certificate. A console's own
+  certificate names no public host, so it is trusted by this pin and by nothing else (a different
+  certificate is refused, and the handshake signature is still checked). Read it with
+  `openssl s_client -connect <address>:443 </dev/null | openssl x509 -noout -fingerprint -sha256`.
+  A renewed console certificate needs the new fingerprint.
+
+In this mode there is one console, called `local`. Open the firewall for that container alone, on
+port 443 alone, and log it.
+
 ## 1. Get the binaries
 
 Download from the GitHub release, then verify the checksums:
@@ -46,7 +62,10 @@ Cloudflare):
 2. For the MCP server, a **separate** Access application for the paths `/mcp` (Managed OAuth on, the same
    Allow policy, dynamic client registration allowing the callback URLs of your MCP clients) and
    `/.well-known` (a Bypass policy so the OAuth discovery documents are public). Set `ACCESS_AUD` of
-   `unifi-mcp` to the audience tag of the `/mcp` application.
+   `unifi-mcp` to the audience tag of the `/mcp` application. Set the grant under `oauth_configuration`
+   to a short access token and a two-week session, as Cloudflare advises for agents:
+   `"grant": {"access_token_lifetime": "15m", "session_duration": "336h"}`. Access checks its policy again
+   at every refresh. With `24h` the connector signs itself out a day after every sign-in.
 
 Check from outside the network: `POST /mcp` without a token answers `401`, and
 `/.well-known/cloudflare-access-protected-resource/mcp` returns a JSON document naming your team domain.
@@ -62,7 +81,7 @@ Cloudflare and never get an Access token. Remove that record, or the login callb
 
 ## 5. Add it to Claude
 
-Settings → Connectors → Add custom connector, URL `https://<hostname>/mcp`. Start with `unifi_api_status`.
+Settings → Connectors → Add custom connector, URL `https://<hostname>/mcp`. Start with `unifi_execute`, operation `status`.
 
 ## 6. Rollback
 

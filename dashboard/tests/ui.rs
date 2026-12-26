@@ -876,20 +876,45 @@ fn text_and_status_pairs_hold_apca_on_every_surface_in_both_themes() {
 #[test]
 fn the_stylesheet_holds_the_hit_region_and_spacing_floors() {
     let css = unifi_dashboard::style::css();
-    assert!(css.contains("--hit:45px"), "45px by default: touch and narrow windows");
     assert!(
-        css.contains("@media (min-width:64rem) and (pointer:fine) and (hover:hover) and (not (any-pointer:coarse)){:root{--hit:24px"),
+        css.contains("--target-floor:45px"),
+        "45px by default: touch and narrow windows"
+    );
+    assert!(
+        css.contains("@media (min-width:64rem) and (pointer:fine) and (hover:hover) and (not (any-pointer:coarse)){:root{--target-floor:24px"),
         "24px only on a desktop: fine pointer, 64rem and up, no coarse pointer"
     );
-    assert!(css.contains("min-height:var(--hit)") && css.contains("min-width:var(--hit)"));
+    assert!(css.contains("min-height:var(--target-floor)") && css.contains("min-width:var(--target-floor)"));
+    // The layer tokens, at the owner's values of 19 November 2026 (docs.mzizi.dev spacing layers).
+    for token in [
+        "--space-page-x:17px",
+        "--space-section:49px",
+        "--space-container:28px",
+        "--space-container-gap:21px",
+        "--space-card:21px",
+        "--space-card-gap:14px",
+        "--space-card-stack:7px",
+        "--space-control-x:17px",
+        "--space-field-x:17px",
+        "--space-control-gap:9px",
+        "--space-control-between:9px",
+        "--space-label-gap:7px",
+        "--space-chip-x:12px",
+        "--space-pill-x:9px",
+        "--space-pill-gap:5px",
+        "--leading-floor:1.5",
+        "--body:17px",
+        "--caption:14px",
+    ] {
+        assert!(css.contains(token), "{token}");
+    }
     assert!(
-        css.contains("--inset:14px")
-            && css.contains("--gap:9px")
-            && css.contains("--field:7px")
-            && css.contains("--stack:14px")
+        css.contains("--space-page-x:28px") && css.contains("--body:15px"),
+        "wide page edge and 15px body on a desktop"
     );
-    assert!(css.contains("line-height") || css.contains("/1.5 "), "body leading");
-    assert!(css.contains("font:400 var(--body)/1.5"));
+    for old in ["--inset", "--hit", "--gap:", "--stack", "--field:", "--card-pad"] {
+        assert!(!css.contains(old), "the pre-ruling token {old} is gone");
+    }
     assert!(css.contains(":focus-visible"));
     // Every colour is a token role: hex values appear only in the two variable blocks.
     let body: String = css
@@ -907,12 +932,17 @@ fn the_stylesheet_holds_the_hit_region_and_spacing_floors() {
 }
 
 #[tokio::test]
-async fn pages_use_round_icons_only() {
+async fn pages_use_mzizi_icons_and_the_sidebar_shell() {
     let app = lan().await;
     for p in PAGES {
         let html = get(&app, p).await.body;
         let icons = html.matches("<svg class=\"icon\"").count();
         assert!(icons >= 6, "{p}: nav icons present");
+        assert!(
+            html.contains("<aside class=\"side\"") && html.contains("aria-label=\"Pages\""),
+            "{p}: sidebar with the page navigation"
+        );
+        assert!(!html.contains("fill-opacity"), "{p}: no plate behind an icon");
         // Every icon svg carries round caps and joins.
         for chunk in html.split("<svg class=\"icon\"").skip(1) {
             let tag = &chunk[..chunk.find('>').unwrap()];

@@ -2,19 +2,25 @@
 //! and the logic that maps each tool onto the UniFi client.
 //!
 //! Reads need the read tier (every verified identity). The write tools need
-//! the write tier (firewall bindings: admin), `UNIFI_WRITES_ENABLED=true`,
+//! the write tier (firewall bindings and the allow list: admin), `UNIFI_WRITES_ENABLED=true`,
 //! `confirm: true` (or `dry_run: true`, which changes nothing), and are
 //! rate limited and audited. Firewall changes only ever touch policies whose
 //! name starts with `bind: `.
 
+use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use unifi_client::allow_list::{AllowStep, listable};
+use unifi_client::extras::ThreatEndpoint;
+use unifi_client::redact;
+
 use crate::auth::{Caller, Tier};
 use crate::config::BIND_PREFIX;
+use crate::panels::{self, Panel};
 use crate::state::AppState;
 use crate::unifi::{
     ClientOut, DeviceOut, DhcpScopeOut, FixedIpOut, Ids, NetworkOut, PolicyOut, PortForwardOut, Target, UpErr, WlanOut,
@@ -22,25 +28,19 @@ use crate::unifi::{
 };
 
 /// Largest serialized tool result, in bytes.
-const MAX_BYTES: usize = 90_000;
+pub(crate) const MAX_BYTES: usize = 90_000;
 
 /// (name, lowest tier that may call it, writes).
 pub const TOOLS: &[(&str, Tier, bool)] = &[
-    ("unifi_api_status", Tier::Read, false),
-    ("unifi_list_sites", Tier::Read, false),
-    ("unifi_list_hosts", Tier::Read, false),
-    ("unifi_list_devices", Tier::Read, false),
-    ("unifi_list_clients", Tier::Read, false),
-    ("unifi_list_networks", Tier::Read, false),
-    ("unifi_list_firewall_policies", Tier::Read, false),
-    ("unifi_list_firewall_zones", Tier::Read, false),
-    ("unifi_list_dhcp", Tier::Read, false),
-    ("unifi_restart_device", Tier::Write, true),
-    ("unifi_power_cycle_port", Tier::Write, true),
-    ("unifi_guest_access", Tier::Write, true),
-    ("unifi_firewall_binding_add", Tier::Admin, true),
-    ("unifi_firewall_binding_remove", Tier::Admin, true),
+    ("unifi_execute", Tier::Read, false),
+    ("unifi_show_panel", Tier::Read, false),
+    ("unifi_change", Tier::Write, true),
 ];
+
+/// The tools a client is shown: the one that changes things only where changes are switched on.
+pub fn listed(writes_enabled: bool) -> impl Iterator<Item = &'static (&'static str, Tier, bool)> {
+    TOOLS.iter().filter(move |(_, _, writes)| writes_enabled || !writes)
+}
 
 /// A refusal or failure, with a metrics label.
 #[derive(Debug, Clone)]
@@ -52,19 +52,24 @@ pub struct Out {
 
 pub type ToolRes = Result<Value, Out>;
 
-fn refused(text: impl Into<String>, outcome: &'static str) -> Out {
+pub(crate) fn refused(text: impl Into<String>, outcome: &'static str) -> Out {
     Out {
         text: text.into(),
         outcome,
     }
 }
 
-fn bad(text: impl Into<String>) -> Out {
+pub(crate) fn bad(text: impl Into<String>) -> Out {
     refused(text, "error")
 }
 
 impl From<UpErr> for Out {
     fn from(e: UpErr) -> Self {
+        // UniFi's own words can quote what it was asked about.
+        let e = match e {
+            UpErr::Status(s, b) if redact::holds_secret(&b) => UpErr::Status(s, redact::HIDDEN.into()),
+            e => e,
+        };
         Out {
             outcome: e.outcome(),
             text: e.to_string(),
@@ -72,8 +77,12 @@ impl From<UpErr> for Out {
     }
 }
 
+/// Every answer but `read_path`'s, which is cleaned before it is filtered, and `help`'s, which
+/// holds nothing from UniFi, goes through here. The rows have no field for a key, but names,
+/// descriptions and event details are free text.
 fn to_value<T: Serialize>(t: &T) -> ToolRes {
     let v = serde_json::to_value(t).map_err(|e| bad(format!("could not serialize the result: {e}")))?;
+    let v = redact::redact(v, false).value;
     if v.to_string().len() > MAX_BYTES {
         return Err(bad("The result is too large; lower limit or filter it."));
     }
@@ -179,7 +188,7 @@ fn page<T: Clone>(all: &[T], limit: u32, offset: u32) -> (Vec<T>, usize, usize, 
     (rows.clone(), total, rows.len(), more, more.then_some(next))
 }
 
-async fn resolve(st: &AppState, host: &Option<String>, site: &Option<String>) -> Result<Ids, Out> {
+pub(crate) async fn resolve(st: &AppState, host: &Option<String>, site: &Option<String>) -> Result<Ids, Out> {
     let clean = |o: &Option<String>| {
         o.as_deref()
             .map(str::trim)
@@ -199,7 +208,7 @@ async fn resolve(st: &AppState, host: &Option<String>, site: &Option<String>) ->
 fn explicit(host: &str, site: &str) -> Result<(), Out> {
     if host.trim().is_empty() || site.trim().is_empty() || !valid_id(host) || !valid_id(site) {
         return Err(bad(
-            "Write tools need an explicit host_id and site_id (see unifi_list_hosts and unifi_list_sites); no defaults apply.",
+            "Write tools need an explicit host_id and site_id (see the hosts and sites operations); no defaults apply.",
         ));
     }
     Ok(())
@@ -361,7 +370,7 @@ pub enum ProductLine {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListDevicesArgs {
-    /// Only this console (host id from unifi_list_hosts). Default: every console.
+    /// Only this console (host id from the hosts operation). Default: every console.
     pub host_id: Option<String>,
     /// network = gateways/switches/APs, protect = cameras, all = everything.
     #[serde(default)]
@@ -408,9 +417,9 @@ pub async fn devices(st: &AppState, a: &ListDevicesArgs) -> ToolRes {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PageArgs {
-    /// Console id from unifi_list_hosts. Optional when only one console exists.
+    /// Console id from the hosts operation. Optional when only one console exists.
     pub host_id: Option<String>,
-    /// Site id from unifi_list_sites. Optional when the console has one site.
+    /// Site id from the sites operation. Optional when the console has one site.
     pub site_id: Option<String>,
     /// Maximum rows to return (1 to 200, default 100).
     #[serde(default = "d100")]
@@ -456,9 +465,9 @@ pub struct InventoryOut {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TargetArgs {
-    /// Console id from unifi_list_hosts. Optional when only one console exists.
+    /// Console id from the hosts operation. Optional when only one console exists.
     pub host_id: Option<String>,
-    /// Site id from unifi_list_sites. Optional when the console has one site.
+    /// Site id from the sites operation. Optional when the console has one site.
     pub site_id: Option<String>,
 }
 
@@ -577,6 +586,267 @@ pub async fn dhcp(st: &AppState, a: &PageArgs) -> ToolRes {
     })
 }
 
+fn d7() -> u32 {
+    7
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ThreatsArgs {
+    /// Console id from the hosts operation. Optional when only one console exists.
+    pub host_id: Option<String>,
+    /// Site id from the sites operation. Optional when the console has one site.
+    pub site_id: Option<String>,
+    /// How many days back to read (1 to 30, default 7).
+    #[serde(default = "d7")]
+    #[schemars(range(min = 1, max = 30))]
+    pub days: u32,
+    /// Only events after this time, in epoch milliseconds (an earlier answer's `newest_ms`), for "anything new?" checks.
+    pub since_ms: Option<i64>,
+    /// Also return firewall blocks and other security events. Default false: intrusion events only.
+    #[serde(default)]
+    pub include_firewall: bool,
+    /// Maximum events to return (1 to 200, default 100), newest first.
+    #[serde(default = "d100")]
+    #[schemars(range(min = 1, max = 200))]
+    pub limit: u32,
+    /// Events to skip, for paging.
+    #[serde(default)]
+    pub offset: u32,
+}
+
+#[derive(Clone, Serialize, JsonSchema)]
+pub struct ThreatPartyOut {
+    pub name: String,
+    pub ip: Option<String>,
+    pub mac: Option<String>,
+    /// True when the console knows it as one of the site's own clients or devices.
+    pub local: bool,
+}
+
+#[derive(Clone, Serialize, JsonSchema)]
+pub struct ThreatOut {
+    pub id: String,
+    /// UTC, RFC 3339.
+    pub time: String,
+    pub time_ms: i64,
+    /// The console's event type, e.g. THREAT_BLOCKED.
+    pub event: String,
+    /// ips (intrusion detection or prevention), firewall or other.
+    pub kind: String,
+    /// blocked, detected (seen, not stopped) or unknown.
+    pub action: String,
+    /// The console's severity, upper case; UNKNOWN when it gave none.
+    pub severity: String,
+    /// The rule or policy that matched, when the console names it.
+    pub rule: Option<String>,
+    /// How the rule was found: log (the entry names it) or flow (taken from the traffic flow between the same two parties nearest in time, so very likely but not certain). Null without a rule.
+    pub rule_from: Option<String>,
+    /// The console's category for the rule, when it gives one.
+    pub category: Option<String>,
+    /// security_log, or traffic_flows for a match the console's security log has no entry for.
+    pub recorded_in: String,
+    /// internal, inbound, outbound or external.
+    pub scope: String,
+    pub source: ThreatPartyOut,
+    pub destination: ThreatPartyOut,
+    /// Other fields the console attached (signature, category), under its own names.
+    pub details: BTreeMap<String, String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ThreatsOut {
+    pub events: Vec<ThreatOut>,
+    pub total: usize,
+    pub count: usize,
+    pub offset: u32,
+    pub has_more: bool,
+    pub next_offset: Option<usize>,
+    /// Matching events by severity.
+    pub by_severity: BTreeMap<String, usize>,
+    /// Matching events by action (blocked, detected, unknown).
+    pub by_action: BTreeMap<String, usize>,
+    /// Time of the newest matching event; pass it as since_ms next time. Null when there are none.
+    pub newest_ms: Option<i64>,
+    /// True when the log held more events than one call reads: older ones are missing. Ask for fewer days.
+    pub truncated: bool,
+    /// Why rules may be missing: the traffic flows that name them could not be read in full. Null when they were.
+    pub rules_note: Option<String>,
+}
+
+fn threat_party(e: ThreatEndpoint) -> ThreatPartyOut {
+    ThreatPartyOut {
+        name: e.label,
+        ip: e.ip,
+        mac: e.mac,
+        local: e.local,
+    }
+}
+
+fn rfc3339(ms: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000))
+        .ok()
+        .and_then(|d| d.format(&time::format_description::well_known::Rfc3339).ok())
+        .unwrap_or_default()
+}
+
+pub async fn threats(st: &AppState, a: &ThreatsArgs) -> ToolRes {
+    let ids = resolve(st, &a.host_id, &a.site_id).await?;
+    let log = match st.unifi.security_events(&ids, a.days.clamp(1, 30)).await {
+        // An empty list would read as "no threats", so say plainly that nothing was read.
+        Err(UpErr::NotFound(_)) | Err(UpErr::Status(405, _)) => {
+            return Err(bad(
+                "This console does not offer its security log to the API (older UniFi Network versions do not), so threats could not be read. This does not mean there were none.",
+            ));
+        }
+        r => r?,
+    };
+    let (truncated, rules_note) = (log.truncated, log.flows_problem);
+    let rows: Vec<ThreatOut> = log
+        .events
+        .into_iter()
+        .filter(|e| a.include_firewall || e.kind == "ips")
+        .filter(|e| a.since_ms.is_none_or(|s| e.t > s))
+        .map(|e| ThreatOut {
+            time: rfc3339(e.t),
+            time_ms: e.t,
+            action: e.action().to_string(),
+            id: e.id,
+            event: e.event,
+            kind: e.kind,
+            severity: e.severity,
+            rule: e.trigger,
+            rule_from: e.trigger_from.map(str::to_string),
+            category: e.category,
+            recorded_in: e.recorded_in.to_string(),
+            scope: e.scope,
+            source: threat_party(e.src),
+            destination: threat_party(e.dst),
+            details: e.details,
+        })
+        .collect();
+    let (mut by_severity, mut by_action) = (BTreeMap::new(), BTreeMap::new());
+    for r in &rows {
+        *by_severity.entry(r.severity.clone()).or_insert(0) += 1;
+        *by_action.entry(r.action.clone()).or_insert(0) += 1;
+    }
+    let newest_ms = rows.first().map(|r| r.time_ms);
+    let (events, total, count, has_more, next_offset) = page(&rows, a.limit.clamp(1, 200), a.offset);
+    to_value(&ThreatsOut {
+        events,
+        total,
+        count,
+        offset: a.offset,
+        has_more,
+        next_offset,
+        by_severity,
+        by_action,
+        newest_ms,
+        truncated,
+        rules_note,
+    })
+}
+
+// ---- the visual panel --------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelKind {
+    /// Intrusion events: blocked or only seen, severity, rule, who to whom.
+    Threats,
+    /// Gateways, switches, access points and cameras, with what is offline first.
+    Devices,
+    /// What is connected now, by network.
+    Clients,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PanelArgs {
+    /// Which panel to draw: threats, devices or clients.
+    pub panel: PanelKind,
+    /// Console id from the hosts operation. Optional when only one console exists; devices then covers every console.
+    pub host_id: Option<String>,
+    /// Site id from the sites operation. Optional when the console has one site. Not used by devices.
+    pub site_id: Option<String>,
+    /// For threats: how many days back to read (1 to 30, default 7).
+    #[serde(default = "d7")]
+    #[schemars(range(min = 1, max = 30))]
+    pub days: u32,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct PanelOut {
+    pub panel: PanelKind,
+    pub title: String,
+    /// What the panel says at a glance.
+    pub summary: String,
+    /// The lines most worth a look (at most 10); clients: the count on each network.
+    pub highlights: Vec<String>,
+    /// UTC, RFC 3339.
+    pub read_at: String,
+}
+
+/// The panel for people, and the same facts in words and as data for clients that draw nothing.
+pub struct Shown {
+    pub panel: Panel,
+    pub text: String,
+    pub data: Value,
+}
+
+/// The drawn rows skip `to_value`; a name is the only free text on them.
+fn clean_name(name: &mut String) {
+    if redact::holds_secret(name) {
+        *name = redact::HIDDEN.into();
+    }
+}
+
+pub async fn show_panel(st: &AppState, a: &PanelArgs) -> Result<Shown, Out> {
+    let now = time::OffsetDateTime::now_utc();
+    let read_at = rfc3339(now.unix_timestamp() * 1000);
+    let (panel, operation) = match a.panel {
+        PanelKind::Threats => {
+            let days = a.days.clamp(1, 30);
+            let v = threats(
+                st,
+                &ThreatsArgs {
+                    host_id: a.host_id.clone(),
+                    site_id: a.site_id.clone(),
+                    days,
+                    since_ms: None,
+                    include_firewall: false,
+                    limit: 200,
+                    offset: 0,
+                },
+            )
+            .await?;
+            (panels::threats(&v, days, &read_at), "threats")
+        }
+        PanelKind::Devices => {
+            let host = a.host_id.as_deref().map(str::trim).filter(|h| !h.is_empty());
+            let mut rows = st.unifi.devices(host).await?;
+            rows.iter_mut().for_each(|d| clean_name(&mut d.name));
+            (panels::devices(&rows, &read_at), "devices")
+        }
+        PanelKind::Clients => {
+            let ids = resolve(st, &a.host_id, &a.site_id).await?;
+            let mut rows = st.unifi.clients(&ids).await?;
+            rows.iter_mut().for_each(|c| clean_name(&mut c.name));
+            (panels::clients(&rows, &read_at), "clients")
+        }
+    };
+    let data = to_value(&PanelOut {
+        panel: a.panel,
+        title: panel.title.clone(),
+        summary: panel.summary.clone(),
+        highlights: panel.attention.clone(),
+        read_at,
+    })?;
+    Ok(Shown {
+        text: panel.text(operation),
+        panel,
+        data,
+    })
+}
+
 // ---- write tools -------------------------------------------------------------------
 
 #[derive(Serialize, JsonSchema)]
@@ -588,7 +858,8 @@ pub struct WriteOut {
     pub dry_run: bool,
     pub action: String,
     pub detail: String,
-    /// The policy that would be, or was, created or the policies removed.
+    /// The policy that would be, or was, created or the policies removed; for the allow list,
+    /// the entry, the list as it becomes and the change that undoes it.
     pub plan: Option<Value>,
 }
 
@@ -615,9 +886,9 @@ fn valid_id(s: &str) -> bool {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RestartArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
     /// MAC address of the device, e.g. "02:00:00:aa:00:01".
     pub mac: String,
@@ -657,9 +928,9 @@ pub async fn restart_device(st: &AppState, c: &Caller, a: &RestartArgs) -> ToolR
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PowerCycleArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
     /// MAC address of the switch.
     pub mac: String,
@@ -713,11 +984,11 @@ pub async fn power_cycle_port(st: &AppState, c: &Caller, a: &PowerCycleArgs) -> 
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GuestArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
-    /// Client id from unifi_list_clients.
+    /// Client id from the clients operation.
     pub client_id: String,
     /// true grants guest access; false revokes it and disconnects the client.
     pub authorize: bool,
@@ -785,9 +1056,9 @@ pub async fn guest_access(st: &AppState, c: &Caller, a: &GuestArgs) -> ToolRes {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BindAddArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
     /// Address that initiates the connection (private IPv4).
     pub client_ip: String,
@@ -884,9 +1155,9 @@ pub async fn binding_add(st: &AppState, c: &Caller, a: &BindAddArgs) -> ToolRes 
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BindRemoveArgs {
-    /// Console id from unifi_list_hosts (required, no default).
+    /// Console id from the hosts operation (required, no default).
     pub host_id: String,
-    /// Site id from unifi_list_sites (required, no default).
+    /// Site id from the sites operation (required, no default).
     pub site_id: String,
     /// The binding label, with or without the `bind: ` prefix.
     #[schemars(length(min = 1, max = 90))]
@@ -915,7 +1186,7 @@ pub async fn binding_remove(st: &AppState, c: &Caller, a: &BindRemoveArgs) -> To
     let hits = st.unifi.find_bindings(&ids, &name).await?;
     if hits.is_empty() {
         return Err(bad(format!(
-            "No binding named \"{name}\". Use unifi_list_firewall_policies with bindings_only."
+            "No binding named \"{name}\". List them with the firewall_policies operation and bindings_only."
         )));
     }
     if hits.len() > 5 {
@@ -952,4 +1223,90 @@ pub async fn binding_remove(st: &AppState, c: &Caller, a: &BindRemoveArgs) -> To
         format!("Removed {} policy named \"{name}\".", hits.len()),
         Some(plan),
     )
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AllowListArgs {
+    /// Console id from the hosts operation (required, no default).
+    pub host_id: String,
+    /// Site id from the sites operation (required, no default).
+    pub site_id: String,
+    /// One IPv4 address, e.g. "192.0.2.10". No ranges.
+    #[schemars(length(max = 40))]
+    pub address: String,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// Add one address to the intrusion-prevention allow list, or take it off.
+async fn allow_list(st: &AppState, c: &Caller, a: &AllowListArgs, step: AllowStep) -> ToolRes {
+    let (tool, action, back) = match step {
+        AllowStep::Add => ("unifi_allow_list_add", "ALLOW_LIST_ADD", "allow_list_remove"),
+        AllowStep::Remove => ("unifi_allow_list_remove", "ALLOW_LIST_REMOVE", "allow_list_add"),
+    };
+    require(st, c, tool, Tier::Admin)?;
+    explicit(&a.host_id, &a.site_id)?;
+    let ip = listable(&a.address).map_err(bad)?;
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "address": ip.to_string(), "dry_run": a.dry_run});
+    write_gate(st, c, tool, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let plan = if a.dry_run {
+        st.unifi.plan_allow_change(&ids, step, ip).await?
+    } else {
+        let r = st.unifi.allow_change(&ids, step, ip).await;
+        audit_result(st, c, tool, r.is_ok(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "address": ip.to_string(), "changed": r.as_ref().ok().map(|p| &p.changed), "error": r.as_ref().err().map(|e| e.outcome())})).await;
+        r?
+    };
+    let detail = match (step, a.dry_run) {
+        (AllowStep::Add, true) if is_private(ip) => format!(
+            "{ip} would go on the allow list. It is a private address, so UniFi would stop checking everything this device sends and receives, attacks from it included."
+        ),
+        (AllowStep::Add, true) => format!(
+            "{ip} would go on the allow list. UniFi would stop checking and blocking traffic to and from it, for every device on the site."
+        ),
+        (AllowStep::Add, false) => {
+            format!(
+                "{ip} is on the allow list: UniFi no longer checks traffic to and from it. Read back and confirmed."
+            )
+        }
+        (AllowStep::Remove, true) => {
+            format!("{ip} would come off the allow list. UniFi would check its traffic again and may block it.")
+        }
+        (AllowStep::Remove, false) => {
+            format!("{ip} is off the allow list: UniFi checks its traffic again. Read back and confirmed.")
+        }
+    };
+    let one_way = plan.changed.iter().any(|e| e["direction"] != "both");
+    let detail = if step == AllowStep::Remove && one_way {
+        format!("{detail} It was listed for one direction only; the undo lists it for both.")
+    } else {
+        detail
+    };
+    let entries = |l: &[Value]| -> Vec<Value> {
+        l.iter()
+            .map(|e| json!({"mode": e["mode"], "value": e["value"], "direction": e["direction"]}))
+            .collect()
+    };
+    write_out(
+        &ids,
+        a.dry_run,
+        action,
+        detail,
+        Some(json!({
+            "entry": entries(&plan.changed),
+            "list_before": entries(&plan.before),
+            "list_after": entries(&plan.after),
+            "undo": {"operation": back, "arguments": {"host_id": ids.host, "site_id": ids.site, "address": ip.to_string()}},
+        })),
+    )
+}
+
+pub async fn allow_list_add(st: &AppState, c: &Caller, a: &AllowListArgs) -> ToolRes {
+    allow_list(st, c, a, AllowStep::Add).await
+}
+
+pub async fn allow_list_remove(st: &AppState, c: &Caller, a: &AllowListArgs) -> ToolRes {
+    allow_list(st, c, a, AllowStep::Remove).await
 }

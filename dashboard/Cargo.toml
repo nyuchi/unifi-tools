@@ -22,8 +22,8 @@ bundu-access-jwt = { workspace = true, features = ["axum"] }
 bundu-static-tokens.workspace = true
 unifi-history.workspace = true
 # Mzizi Roots, the Dioxus-free server-rendered components (card, badge, alert, chart, progress).
-mzizi-roots = { version = "0.9", default-features = false }
-mzizi-tokens = "0.9"
+mzizi-roots = { version = "0.12", default-features = false }
+mzizi-tokens = "0.12"
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true

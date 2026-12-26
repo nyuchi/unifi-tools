@@ -7,4 +7,8 @@
 - Merges the UniFi-specific part of the former `unifi-monitoring` toolkit (history preserved).
 - Auth modes: Cloudflare Access, generic OIDC, static bearer tokens; loopback-only default.
 - Dashboard pages (overview, devices, clients, threats, history, firewall bindings), a site switcher and a bearer-mode browser sign-in with cookie session and CSRF.
+- `unifi_execute`: one tool in place of the ten list and status tools. Operations by name, and `read_path` for any other path of the console's Network application: read only, with keys and passwords hidden. The five write tools are now operations of `unifi_change`, listed only when changes are switched on. The earlier tool names still run but are no longer listed.
+- Threats (operation `threats`): intrusion events from the console log (rule, severity, blocked or detected, source and destination), with `since_ms` for repeat checks. The rule comes from the traffic flows when the log does not name it, and matches the log has no entry for are listed too.
+- `unifi_change`: `allow_list_add` and `allow_list_remove` put one address on the intrusion-prevention allow list or take it off (admin tier). Every other entry and setting is kept, and the result is read back.
+- `unifi_show_panel`: threats, devices or connected clients as a visual panel in clients that support MCP Apps, and in words everywhere else.
 - Poller Prometheus endpoint; gzip history compaction; container image, compose file, Claude Code plugin and skills.

@@ -1,0 +1,180 @@
+name: Release
+
+# Every push to main is a release. This one workflow does all of it, in order: it works out the
+# next version from the tags, builds static musl binaries (amd64, arm64), packs those same binaries
+# into the multi-arch container image (Containerfile.release, no second compile) and signs it
+# (keyless) with cosign, and only then creates the GitHub release, attaches the files and publishes
+# it. Releases are immutable once published, so nothing may be added after that, which is why the
+# release is created last and as a draft.
+#
+# The file is named main-release.yml on purpose: the organisation's auto-release leaves a repo
+# alone when it has a release.yml or main-release.yml, because it would publish an empty, immutable
+# release before this workflow could attach anything.
+#
+# A merge titled feat: is a minor, anything else (fix:, chore:, docs:, ci:) is a patch. A major
+# is only made by hand: run the workflow with bump: major. The version is stamped into the build
+# (.github/scripts/stamp-version.sh), so no file is edited to release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "auto reads the merge title; major is only ever chosen here"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    # A manual run can be started on any branch; only main may release. Every other job needs this one.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - id: next
+        env:
+          EVENT: ${{ github.event_name }}
+          CHOSEN: ${{ inputs.bump }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ] && [ "$CHOSEN" != auto ]; then
+            bump="$CHOSEN"
+          else
+            subject="$(printf '%s' "$MESSAGE" | head -n 1)"
+            case "$subject" in
+              feat:* | feat\(*) bump="minor" ;;
+              *) bump="patch" ;;
+            esac
+          fi
+          tag="$(.github/scripts/next-version.sh "$bump")"
+          echo "$bump -> $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-latest, target: x86_64-unknown-linux-musl}
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Stamp the version
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: .github/scripts/stamp-version.sh "$TAG"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - run: cargo test --workspace --locked
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p unifi-mcp -p unifi-poller -p unifi-dashboard -p unifi-ops
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+      - name: Package
+        run: |
+          mkdir dist
+          for b in unifi-mcp unifi-poller unifi-dashboard unifi-ops; do
+            cp target/${{ matrix.target }}/release/$b dist/$b-${{ matrix.target }}
+          done
+          cd dist && sha256sum -- * > SHA256SUMS-${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  image:
+    needs: [version, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+      - name: Lay the built binaries out per architecture
+        run: |
+          set -euo pipefail
+          for pair in amd64:x86_64-unknown-linux-musl arm64:aarch64-unknown-linux-musl; do
+            arch="${pair%%:*}"; target="${pair#*:}"
+            mkdir -p "image/$arch"
+            for b in unifi-mcp unifi-poller unifi-dashboard unifi-ops; do
+              install -m 0755 "dist/$b-$target" "image/$arch/$b"
+            done
+          done
+          cp Containerfile.release image/Containerfile
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: image
+          file: image/Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ needs.version.outputs.tag }}
+            ghcr.io/${{ github.repository }}:latest
+          sbom: true
+          provenance: mode=max
+      - name: Sign the image (keyless)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+  release:
+    needs: [version, binaries, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+      - name: Create the release as a draft, attach the files, publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG" --generate-notes
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/*
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

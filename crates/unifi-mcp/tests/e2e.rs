@@ -1,6 +1,10 @@
 //! End to end: the real server on a real port, spoken to with the official
 //! rmcp client over Streamable HTTP, against a fake UniFi cloud with two
 //! consoles of two sites each. No live UniFi call is made anywhere.
+//!
+//! Most calls here use the earlier tool names (`unifi_list_devices`, ...), which run the
+//! operations of `unifi_execute` and `unifi_change`: they prove that nothing was lost.
+//! `tests/execute.rs` covers the two tools themselves.
 
 mod common;
 
@@ -28,37 +32,30 @@ fn with(mut base: Value, extra: Value) -> Value {
 // ---- listing and annotations ------------------------------------------------------
 
 #[tokio::test]
-async fn lists_all_fourteen_tools_with_annotations_and_output_schemas() {
-    let h = start(Opts::default()).await;
-    let client = as_user(&h, READER).await;
-    let tools = client.list_all_tools().await.expect("tools/list");
-    let mut names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
-    names.sort();
-    let mut want: Vec<String> = TOOLS.iter().map(|(n, _, _)| n.to_string()).collect();
-    want.sort();
-    assert_eq!(names, want);
-    assert_eq!(names.len(), 14);
-    for tool in &tools {
-        let v = serde_json::to_value(tool).unwrap();
-        let write = TOOLS.iter().find(|(n, _, _)| *n == tool.name.as_ref()).unwrap().2;
-        assert!(v["title"].is_string(), "{} has no title", tool.name);
-        assert!(v["outputSchema"].is_object(), "{} has no outputSchema", tool.name);
-        assert_eq!(v["annotations"]["readOnlyHint"], json!(!write), "{}", tool.name);
-        assert_eq!(v["annotations"]["openWorldHint"], json!(true), "{}", tool.name);
-        assert!(v["annotations"]["destructiveHint"].is_boolean() && v["annotations"]["idempotentHint"].is_boolean());
-        if write {
-            let schema = v["inputSchema"].to_string();
-            assert!(
-                schema.contains("\"host_id\"") && schema.contains("\"site_id\""),
-                "{} lacks host/site",
-                tool.name
-            );
-            let req = v["inputSchema"]["required"].to_string();
-            assert!(
-                req.contains("host_id") && req.contains("site_id"),
-                "{} must require host_id and site_id",
-                tool.name
-            );
+async fn lists_two_tools_and_the_one_that_changes_only_when_changes_are_on() {
+    for (opts, want) in [
+        (Opts::default(), vec!["unifi_execute", "unifi_show_panel"]),
+        (
+            Opts::writes(),
+            vec!["unifi_change", "unifi_execute", "unifi_show_panel"],
+        ),
+    ] {
+        let h = start(opts).await;
+        // The listing follows the switch, not the caller.
+        for who in [READER, ADMIN] {
+            let tools = as_user(&h, who).await.list_all_tools().await.expect("tools/list");
+            let mut names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
+            names.sort();
+            assert_eq!(names, want);
+            for tool in &tools {
+                let v = serde_json::to_value(tool).unwrap();
+                let write = TOOLS.iter().find(|(n, _, _)| *n == tool.name.as_ref()).unwrap().2;
+                assert!(v["title"].is_string(), "{} has no title", tool.name);
+                assert_eq!(v["outputSchema"]["type"], "object", "{}", tool.name);
+                assert_eq!(v["annotations"]["readOnlyHint"], json!(!write), "{}", tool.name);
+                assert_eq!(v["annotations"]["destructiveHint"], json!(write), "{}", tool.name);
+                assert_eq!(v["annotations"]["openWorldHint"], json!(true), "{}", tool.name);
+            }
         }
     }
 }
@@ -165,7 +162,7 @@ async fn accepts_the_access_header_and_the_bearer_form() {
         connect(&h.mcp_url, None, &[("cf-access-jwt-assertion", &tok)]).await,
         connect(&h.mcp_url, Some(&tok), &[]).await,
     ] {
-        assert_eq!(client.list_all_tools().await.unwrap().len(), 14);
+        assert_eq!(client.list_all_tools().await.unwrap().len(), 2);
     }
 }
 
@@ -201,7 +198,7 @@ async fn public_endpoints_describe_the_server_without_secrets() {
         .await
         .unwrap();
     let about_v: Value = serde_json::from_str(&about).unwrap();
-    assert_eq!(about_v["tools"].as_array().unwrap().len(), 14);
+    assert_eq!(about_v["tools"].as_array().unwrap().len(), 2);
     assert_eq!(about_v["writes_enabled"], false);
     assert!(!about.contains(KEY));
     assert_eq!(
@@ -243,7 +240,7 @@ async fn an_unconfigured_server_fails_closed() {
 async fn starts_and_lists_tools_without_a_key_and_says_what_to_do() {
     let h = start(Opts::default().key(KeyMode::Missing)).await;
     let c = as_user(&h, READER).await;
-    assert_eq!(c.list_all_tools().await.unwrap().len(), 14);
+    assert_eq!(c.list_all_tools().await.unwrap().len(), 2);
     let r = call(&c, "unifi_api_status", json!({})).await;
     assert!(r.is_error);
     assert!(
@@ -458,6 +455,253 @@ async fn devices_clients_networks_zones_policies_and_dhcp() {
     }
 }
 
+// ---- security events ----------------------------------------------------------------------
+
+#[tokio::test]
+async fn threats_name_the_rule_severity_action_and_parties() {
+    let now = unix() * 1000;
+    let mut m = MockState::two_by_two();
+    m.site_mut(A, A1).system_log = Some(vec![
+        json!({"id": "t1", "timestamp": now - 3_600_000, "event": "THREAT_BLOCKED", "key": "THREAT_BLOCKED", "subcategory": "SECURITY_INTRUSION_PREVENTION", "severity": "high",
+            "parameters": {"SRC_IP": {"id": "198.51.100.7", "name": "198.51.100.7"}, "DST_CLIENT": {"id": "02:00:00:00:00:09", "hostname": "nas", "ip": "10.99.10.9"},
+                "TRIGGER": {"name": "Test signature"}, "CATEGORY": {"id": "scan", "name": "Scan"}, "SIGNATURE_ID": 1234, "FLAGS": [1, 2]}}),
+        json!({"id": "t2", "timestamp": now - 7_200_000, "event": "THREAT_DETECTED", "key": "THREAT", "subcategory": "SECURITY_INTRUSION_PREVENTION", "severity": "low",
+            "parameters": {"SRC_CLIENT": {"id": "02:00:00:00:00:0a", "name": "phone", "ip": "10.99.20.8"}, "DST_IP": {"id": "203.0.113.9"}}}),
+        json!({"id": "f1", "timestamp": now - 60_000, "event": "BLOCKED_BY_FIREWALL", "key": "TRAFFIC_BLOCKED", "subcategory": "SECURITY_FIREWALL", "severity": "low", "parameters": {}}),
+        json!({"id": "old", "timestamp": now - 20 * 86_400_000, "event": "THREAT_BLOCKED", "key": "THREAT", "subcategory": "SECURITY_INTRUSION_PREVENTION", "severity": "high", "parameters": {}}),
+    ]);
+    m.site_mut(B, "site-b2").system_log = Some(vec![]);
+    let h = start(Opts::default().mock(m)).await;
+    let c = as_user(&h, READER).await;
+
+    let r = call(&c, "unifi_list_threats", t(A, A1)).await;
+    assert!(!r.is_error, "{}", r.text);
+    let v = &r.structured;
+    assert_eq!(v["total"], 2, "intrusion events of the last week only: {v}");
+    let e = &v["events"][0];
+    assert_eq!(e["id"], "t1", "newest first");
+    assert_eq!(e["action"], "blocked");
+    assert_eq!(e["severity"], "HIGH");
+    assert_eq!(e["rule"], "Test signature");
+    assert_eq!(e["scope"], "inbound");
+    assert_eq!(e["source"]["ip"], "198.51.100.7");
+    assert_eq!(e["destination"]["name"], "nas");
+    assert_eq!(e["destination"]["local"], true);
+    assert_eq!(e["details"], json!({"CATEGORY": "Scan", "SIGNATURE_ID": "1234"}));
+    assert_eq!(v["events"][1]["action"], "detected");
+    assert_eq!(v["events"][1]["rule"], Value::Null);
+    assert_eq!(v["by_action"], json!({"blocked": 1, "detected": 1}));
+    assert_eq!(v["newest_ms"], now - 3_600_000);
+    assert_eq!(v["truncated"], false);
+
+    // Asking again from the newest event brings nothing; the firewall block is opt-in.
+    let r = call(
+        &c,
+        "unifi_list_threats",
+        with(t(A, A1), json!({"since_ms": v["newest_ms"]})),
+    )
+    .await;
+    assert_eq!(
+        (&r.structured["total"], &r.structured["newest_ms"]),
+        (&json!(0), &Value::Null)
+    );
+    let r = call(
+        &c,
+        "unifi_list_threats",
+        with(t(A, A1), json!({"include_firewall": true, "days": 30})),
+    )
+    .await;
+    assert_eq!(r.structured["total"], 4);
+
+    // Quiet is not the same as unreadable.
+    let quiet = call(&c, "unifi_list_threats", t(B, "site-b2")).await;
+    assert!(!quiet.is_error && quiet.structured["total"] == 0, "{}", quiet.text);
+    let none = call(&c, "unifi_list_threats", t(A, "site-a2")).await;
+    assert!(
+        none.is_error && none.text.contains("could not be read"),
+        "{}",
+        none.text
+    );
+    assert!(
+        h.mock
+            .writes()
+            .iter()
+            .all(|(_, p, _)| p.contains("/system-log/all") || p.contains("/traffic-flows"))
+    );
+}
+
+#[tokio::test]
+async fn threats_take_the_rule_from_the_traffic_flows() {
+    let now = unix() * 1000;
+    let day = now - 86_400_000;
+    // The log entry is written minutes after the detection its INITIATOR_ID dates.
+    let id = |ms: i64| format!("{:08x}2829b069e1166df0", ms / 1000);
+    let ev = |n: &str, t: i64, detected: i64, src: Value, dst: Value| {
+        let mut p =
+            json!({"INITIATOR_ID": {"id": id(detected)}, "DEVICE": {"id": "02:00:00:00:00:fe", "name": "Gateway"}});
+        p.as_object_mut().unwrap().extend(src.as_object().unwrap().clone());
+        p.as_object_mut().unwrap().extend(dst.as_object().unwrap().clone());
+        json!({"id": n, "timestamp": t, "event": "THREAT_BLOCKED", "key": "THREAT_BLOCKED_V3", "subcategory": "SECURITY_INTRUSION_PREVENTION", "severity": "HIGH", "parameters": p})
+    };
+    let flow = |n: &str, t: i64, action: &str, risk: &str, src: Value, dst: Value, policies: Value| json!({"id": n, "time": t, "action": action, "risk": risk, "source": src, "destination": dst, "policies": policies});
+    let rule = |name: &str| json!([{"type": "FIREWALL", "internal_type": "CONNTRACK"}, {"type": "INTRUSION_PREVENTION", "internal_type": "SIGNATURE", "name": name, "ips_category": "EMERGING_DNS"}]);
+    let phone = json!({"client_name": "phone", "ip": "10.99.20.8", "mac": "02:00:00:00:00:0A", "port": 53224});
+    let resolver = json!({"client_name": "", "host_name": "", "ip": "203.0.113.53", "mac": "", "port": 53});
+
+    let mut m = MockState::two_by_two();
+    m.site_mut(A, A1).system_log = Some(vec![
+        // The reply was flagged, so the log's source is the flow's destination.
+        ev(
+            "reply",
+            now - 3_600_000,
+            now - 3_600_000 - 240_000,
+            json!({"SRC_IP": {"id": "203.0.113.53", "name": "203.0.113.53"}}),
+            json!({"DST_CLIENT": {"id": "02:00:00:00:00:0a", "hostname": "phone"}}),
+        ),
+        ev(
+            "nameless",
+            day,
+            day,
+            json!({"SRC_IP": {"id": "198.51.100.7"}}),
+            json!({"DST_CLIENT": {"id": "02:00:00:00:00:09", "hostname": "nas"}}),
+        ),
+    ]);
+    m.site_mut(A, A1).traffic_flows = Some(vec![
+        flow(
+            "f1",
+            now - 3_600_000 - 239_500,
+            "blocked",
+            "high",
+            phone.clone(),
+            resolver.clone(),
+            rule("Rule for this one"),
+        ),
+        // The same incident a few minutes on: neither its rule nor a second event.
+        flow(
+            "f2",
+            now - 3_600_000 - 60_000,
+            "blocked",
+            "high",
+            phone.clone(),
+            resolver.clone(),
+            rule("A later rule"),
+        ),
+        // Never written to the log.
+        flow(
+            "f3",
+            now - 7_200_000,
+            "allowed",
+            "medium",
+            json!({"client_name": "monitor", "ip": "10.99.30.11", "mac": "02:00:00:00:00:0b"}),
+            json!({"ip": "10.99.1.251", "mac": "02:00:00:00:00:0c", "client_name": "switch"}),
+            rule("Default community string"),
+        ),
+        // An ordinary flow, as a console that ignores the filter would send.
+        flow(
+            "f4",
+            day,
+            "blocked",
+            "low",
+            json!({"ip": "198.51.100.7"}),
+            json!({"ip": "10.99.10.9", "mac": "02:00:00:00:00:09"}),
+            json!([{"type": "FIREWALL", "name": "Block it"}]),
+        ),
+    ]);
+    let h = start(Opts::default().mock(m)).await;
+    let c = as_user(&h, READER).await;
+    let r = call(&c, "unifi_list_threats", t(A, A1)).await;
+    assert!(!r.is_error, "{}", r.text);
+    let v = &r.structured;
+    let ids: Vec<&str> = v["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["reply", "f3", "nameless"], "{v}");
+    assert_eq!(v["rules_note"], Value::Null);
+
+    let e = &v["events"][0];
+    assert_eq!(
+        (&e["rule"], &e["rule_from"]),
+        (&json!("Rule for this one"), &json!("flow"))
+    );
+    assert_eq!(
+        (&e["category"], &e["recorded_in"]),
+        (&json!("EMERGING_DNS"), &json!("security_log"))
+    );
+
+    let e = &v["events"][1];
+    assert_eq!(
+        (&e["rule"], &e["recorded_in"]),
+        (&json!("Default community string"), &json!("traffic_flows"))
+    );
+    assert_eq!(
+        (&e["action"], &e["severity"], &e["scope"]),
+        (&json!("detected"), &json!("MEDIUM"), &json!("internal"))
+    );
+    assert_eq!(
+        (&e["source"]["name"], &e["destination"]["name"]),
+        (&json!("monitor"), &json!("switch"))
+    );
+
+    // A firewall rule on a flow is not the intrusion rule.
+    assert_eq!(
+        (&v["events"][2]["rule"], &v["events"][2]["rule_from"]),
+        (&Value::Null, &Value::Null)
+    );
+
+    // The panel names the rule as well.
+    let p = call(
+        &c,
+        "unifi_show_panel",
+        json!({"panel": "threats", "host_id": A, "site_id": A1}),
+    )
+    .await;
+    assert!(p.text.contains("Rule for this one · Blocked"), "{}", p.text);
+    assert!(p.text.contains("Default community string"), "{}", p.text);
+}
+
+#[tokio::test]
+async fn threats_without_flows_are_still_listed_and_say_why_rules_are_missing() {
+    let now = unix() * 1000;
+    let mut m = MockState::single();
+    m.site_mut(A, A1).system_log = Some(vec![
+        json!({"id": "t1", "timestamp": now - 1000, "event": "THREAT_BLOCKED", "key": "THREAT", "severity": "high", "parameters": {}}),
+    ]);
+    let h = start(Opts::default().mock(m)).await;
+    let c = as_user(&h, READER).await;
+    let r = call(&c, "unifi_list_threats", json!({})).await;
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(r.structured["total"], 1);
+    assert!(
+        r.structured["rules_note"].as_str().unwrap().contains("traffic flows"),
+        "{}",
+        r.text
+    );
+}
+
+#[tokio::test]
+async fn threats_say_when_the_log_was_cut() {
+    let now = unix() * 1000;
+    let mut m = MockState::single();
+    m.site_mut(A, A1).system_log = Some(
+        (0..1005i64)
+            .map(|i| json!({"id": format!("t{i}"), "timestamp": now - i * 1000, "event": "THREAT_BLOCKED", "key": "THREAT", "severity": "low", "parameters": {}}))
+            .collect(),
+    );
+    let h = start(Opts::default().mock(m)).await;
+    let c = as_user(&h, READER).await;
+    let r = call(&c, "unifi_list_threats", json!({"limit": 5})).await;
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(r.structured["truncated"], true);
+    assert_eq!(r.structured["total"], 1000);
+    assert_eq!(
+        (&r.structured["count"], &r.structured["next_offset"]),
+        (&json!(5), &json!(5))
+    );
+}
+
 // ---- permission tiers ------------------------------------------------------------------
 
 #[tokio::test]
@@ -529,6 +773,8 @@ async fn writes_are_blocked_unless_the_switch_is_on_but_dry_run_previews() {
             "unifi_firewall_binding_remove",
             json!({"label": "10.99.20.10 -> 10.99.10.11:4310"}),
         ),
+        ("unifi_allow_list_add", json!({"address": "203.0.113.9"})),
+        ("unifi_allow_list_remove", json!({"address": "198.51.100.7"})),
     ];
     for (tool, a) in &tools {
         let r = call(&admin, tool, with(with(t(A, A1), a.clone()), json!({"confirm": true}))).await;

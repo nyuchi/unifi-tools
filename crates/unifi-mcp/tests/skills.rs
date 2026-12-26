@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use unifi_mcp::execute::OPS;
 use unifi_mcp::tools::TOOLS;
 
 fn root() -> PathBuf {
@@ -48,6 +49,17 @@ fn every_skill_has_valid_frontmatter_and_real_tool_names() {
                 assert!(known.contains(&w), "{dir} names a tool that does not exist: {w}");
             }
         }
+        // A name in `code` with an underscore is an operation, an argument or a tool.
+        let arguments = ["host_id", "site_id", "dry_run", "bindings_only", "has_more"];
+        for w in text.split('`').skip(1).step_by(2) {
+            let name = w.split(':').next().unwrap_or("");
+            if name.contains('_') && name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                assert!(
+                    known.contains(&name) || arguments.contains(&name) || OPS.iter().any(|o| o.name == name),
+                    "{dir} names an operation that does not exist: {name}"
+                );
+            }
+        }
         assert!(
             text.contains("Never") || text.contains("never"),
             "{dir} states what not to do"
@@ -69,15 +81,12 @@ fn the_write_skills_teach_dry_run_then_confirm() {
     ];
     for dir in read_only {
         let t = &all.iter().find(|s| s.0 == dir).unwrap().1;
-        for w in [
-            "unifi_restart_device",
-            "unifi_power_cycle_port",
-            "unifi_firewall_binding_add",
-        ] {
-            assert!(
-                !t.contains(&format!("`{w}`")) || t.contains("Never call a write tool") || t.contains("not "),
-                "{dir} must not use {w}"
-            );
+        assert!(
+            !t.contains("`unifi_change`") || t.contains("Never call `unifi_change`"),
+            "{dir} must not change anything"
+        );
+        for o in OPS.iter().filter(|o| o.change) {
+            assert!(!t.contains(&format!("`{}`", o.name)), "{dir} must not use {}", o.name);
         }
     }
 }

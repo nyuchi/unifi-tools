@@ -3,14 +3,14 @@
 //! events, and raw calls for the operator scripts. Field names are camelCase so
 //! the JSON matches what the dashboard has always consumed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use reqwest::Method;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::unifi::{Ids, R, Unifi, enc, os, s};
+use crate::unifi::{Ids, R, Unifi, UpErr, enc, os, s};
 
 fn rows(v: &Value) -> Vec<Value> {
     v.get("data").and_then(Value::as_array).cloned().unwrap_or_default()
@@ -154,8 +154,37 @@ pub struct ThreatEvent {
     pub dst: ThreatEndpoint,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trigger: Option<String>,
+    /// How `trigger` was found: `log` (the entry names it), `flow` (the
+    /// traffic flow with the same parties, nearest in time) or absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_from: Option<&'static str>,
+    /// The console's category for the rule, when it gives one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Where the event was read: `security_log` or `traffic_flows`.
+    pub recorded_in: &'static str,
     /// `internal`, `inbound`, `outbound` or `external`.
     pub scope: String,
+    /// The console's other named parameters (for an intrusion event: the rule,
+    /// category or signature), by the console's own names. Firmware versions
+    /// name these differently, so they are passed on rather than guessed at.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub details: BTreeMap<String, String>,
+}
+
+impl ThreatEvent {
+    /// What the console did, read from the event and its key: `blocked`,
+    /// `detected` (seen, not stopped) or `unknown`.
+    pub fn action(&self) -> &'static str {
+        let has = |w: &str| self.event.to_uppercase().contains(w) || self.key.to_uppercase().contains(w);
+        if has("BLOCK") {
+            "blocked"
+        } else if has("DETECT") {
+            "detected"
+        } else {
+            "unknown"
+        }
+    }
 }
 
 pub use crate::net::is_private_address;
@@ -195,8 +224,42 @@ fn threat_endpoint(params: &Value, side: &str) -> ThreatEndpoint {
     }
 }
 
+/// Longest detail value kept, in characters, and most details per event.
+const MAX_DETAIL: usize = 200;
+const MAX_DETAILS: usize = 12;
+
+/// Parameters other than the two endpoints and the trigger, as text.
+fn threat_details(params: &Value) -> BTreeMap<String, String> {
+    let Some(m) = params.as_object() else {
+        return BTreeMap::new();
+    };
+    m.iter()
+        .filter(|(k, _)| !k.starts_with("SRC_") && !k.starts_with("DST_") && k.as_str() != "TRIGGER")
+        .filter_map(|(k, v)| {
+            let text = match v {
+                Value::String(t) => t.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Object(_) => os(v, "name").or_else(|| os(v, "id"))?,
+                _ => return None,
+            };
+            let text: String = text.trim().chars().take(MAX_DETAIL).collect();
+            (!text.is_empty()).then(|| (k.chars().take(64).collect(), text))
+        })
+        .take(MAX_DETAILS)
+        .collect()
+}
+
 fn internal(e: &ThreatEndpoint) -> bool {
     e.local || e.ip.as_deref().is_some_and(is_private_address)
+}
+
+fn scope(src_internal: bool, dst_internal: bool) -> &'static str {
+    match (src_internal, dst_internal) {
+        (true, true) => "internal",
+        (false, true) => "inbound",
+        (true, false) => "outbound",
+        (false, false) => "external",
+    }
 }
 
 pub fn normalize_threat(row: &Value) -> ThreatEvent {
@@ -215,6 +278,11 @@ pub fn normalize_threat(row: &Value) -> ThreatEvent {
     };
     let (si, di) = (internal(&src), internal(&dst));
     let t = row.get("timestamp").and_then(Value::as_i64).unwrap_or(0);
+    let trigger = params
+        .pointer("/TRIGGER/name")
+        .and_then(Value::as_str)
+        .filter(|x| !x.is_empty())
+        .map(str::to_string);
     ThreatEvent {
         id: os(row, "id").unwrap_or_else(|| format!("{t}-{key}")),
         t,
@@ -222,24 +290,219 @@ pub fn normalize_threat(row: &Value) -> ThreatEvent {
         key,
         kind: kind.into(),
         severity: os(row, "severity").unwrap_or_else(|| "UNKNOWN".into()).to_uppercase(),
-        trigger: params
-            .pointer("/TRIGGER/name")
-            .and_then(Value::as_str)
-            .filter(|x| !x.is_empty())
-            .map(str::to_string),
-        scope: match (si, di) {
-            (true, true) => "internal",
-            (false, true) => "inbound",
-            (true, false) => "outbound",
-            (false, false) => "external",
-        }
-        .into(),
+        trigger_from: trigger.as_ref().map(|_| "log"),
+        trigger,
+        category: None,
+        recorded_in: "security_log",
+        scope: scope(si, di).into(),
+        details: threat_details(&params),
         src,
         dst,
     }
 }
 
 const MAX_THREAT_PAGES: i64 = 10;
+const THREAT_PAGE_SIZE: i64 = 100;
+/// The most events [`Unifi::security_events`] reads; a result this long may be cut.
+pub const MAX_THREAT_EVENTS: usize = (MAX_THREAT_PAGES * THREAT_PAGE_SIZE) as usize;
+
+// ---- the rule behind an intrusion event ------------------------------------------------
+//
+// The security log says who, when and how severe, but on current consoles not
+// which rule matched. The traffic flows do: each intrusion-prevention match is a
+// policy on the flow. The two records share no id, so they are joined on the
+// parties and the time.
+
+/// An intrusion-prevention match, from one traffic flow.
+#[derive(Debug, Clone)]
+struct FlowHit {
+    id: String,
+    t: i64,
+    rule: Option<String>,
+    category: Option<String>,
+    blocked: bool,
+    risk: String,
+    src: ThreatEndpoint,
+    dst: ThreatEndpoint,
+}
+
+/// How far apart the log's and the flow's times for one detection may be. The
+/// console writes the log entry up to about five minutes after the detection.
+const FLOW_MATCH_MS: i64 = 10 * 60_000;
+/// Matches this close to the nearest one are one moment: several rules can fire on it.
+const FLOW_TIE_MS: i64 = 2_000;
+
+fn flow_endpoint(v: &Value) -> ThreatEndpoint {
+    let text = |k: &str| os(v, k).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let (ip, mac) = (text("ip"), text("mac"));
+    ThreatEndpoint {
+        label: text("client_name")
+            .or_else(|| text("host_name"))
+            .or_else(|| ip.clone())
+            .or_else(|| mac.clone())
+            .unwrap_or("unknown".into()),
+        local: mac.is_some(),
+        ip,
+        mac,
+    }
+}
+
+/// The flow as an intrusion match, or `None` when no such rule matched it.
+fn flow_hit(row: &Value) -> Option<FlowHit> {
+    let matched: Vec<&Value> = row
+        .get("policies")?
+        .as_array()?
+        .iter()
+        .filter(|p| s(p, "type") == "INTRUSION_PREVENTION")
+        .collect();
+    let first = matched.first()?;
+    let clip = |t: String| t.trim().chars().take(MAX_DETAIL).collect::<String>();
+    let mut names: Vec<String> = vec![];
+    for n in matched.iter().filter_map(|p| os(p, "name")).map(clip) {
+        if !n.is_empty() && !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    let end = |k: &str| flow_endpoint(row.get(k).unwrap_or(&Value::Null));
+    Some(FlowHit {
+        id: s(row, "id"),
+        t: row.get("time").and_then(Value::as_i64)?,
+        rule: (!names.is_empty()).then(|| names.join(" or ")),
+        category: os(first, "ips_category").map(clip).filter(|c| !c.is_empty()),
+        blocked: s(row, "action").to_uppercase().starts_with("BLOCK"),
+        risk: os(row, "risk").unwrap_or_else(|| "UNKNOWN".into()).to_uppercase(),
+        src: end("source"),
+        dst: end("destination"),
+    })
+}
+
+fn same_party(a: &ThreatEndpoint, b: &ThreatEndpoint) -> bool {
+    let eq = |x: &Option<String>, y: &Option<String>| match (x, y) {
+        (Some(x), Some(y)) => x.eq_ignore_ascii_case(y),
+        _ => false,
+    };
+    eq(&a.mac, &b.mac) || eq(&a.ip, &b.ip)
+}
+
+/// The same two parties, in either direction: the log names the sender of the
+/// offending packet first, a flow the side that opened the connection.
+fn same_parties(e: &ThreatEvent, f: &FlowHit) -> bool {
+    (same_party(&e.src, &f.src) && same_party(&e.dst, &f.dst))
+        || (same_party(&e.src, &f.dst) && same_party(&e.dst, &f.src))
+}
+
+/// When the console detected it. The log's own time is when the entry was
+/// written; `INITIATOR_ID` is an object id, whose first four bytes are the
+/// second the detection was recorded.
+fn detected_at(e: &ThreatEvent) -> i64 {
+    e.details
+        .get("INITIATOR_ID")
+        .filter(|id| id.len() == 24 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|id| i64::from_str_radix(&id[..8], 16).ok())
+        .map(|secs| secs * 1000)
+        .filter(|t| (e.t - t).abs() <= FLOW_MATCH_MS)
+        .unwrap_or(e.t)
+}
+
+/// Names the rule on each log entry from the flows, and adds the matches the
+/// log has no entry for.
+fn join_flows(events: &mut Vec<ThreatEvent>, flows: Vec<FlowHit>) {
+    let mut in_log = vec![false; flows.len()];
+    for e in events.iter_mut().filter(|e| e.kind == "ips") {
+        let at = detected_at(e);
+        let near: Vec<(usize, i64)> = flows
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| (f.t - at).abs() <= FLOW_MATCH_MS && same_parties(e, f))
+            .map(|(i, f)| (i, (f.t - at).abs()))
+            .collect();
+        // Every one of them belongs to this incident, so none is added again below.
+        near.iter().for_each(|(i, _)| in_log[*i] = true);
+        let Some(best) = near.iter().map(|(_, d)| *d).min() else {
+            continue;
+        };
+        let at_once = || {
+            near.iter()
+                .filter(|(_, d)| *d <= best + FLOW_TIE_MS)
+                .map(|(i, _)| &flows[*i])
+        };
+        if e.trigger.is_none() {
+            let mut rules: Vec<&str> = vec![];
+            for r in at_once().filter_map(|f| f.rule.as_deref()) {
+                if !rules.contains(&r) {
+                    rules.push(r);
+                }
+            }
+            if !rules.is_empty() {
+                e.trigger = Some(rules.join(" or "));
+                e.trigger_from = Some("flow");
+            }
+        }
+        e.category = at_once().find_map(|f| f.category.clone());
+    }
+    for (f, _) in flows.into_iter().zip(in_log).filter(|(_, seen)| !seen) {
+        let event = if f.blocked { "THREAT_BLOCKED" } else { "THREAT_DETECTED" };
+        events.push(ThreatEvent {
+            id: f.id,
+            t: f.t,
+            event: event.into(),
+            key: event.into(),
+            kind: "ips".into(),
+            severity: f.risk,
+            scope: scope(internal(&f.src), internal(&f.dst)).into(),
+            src: f.src,
+            dst: f.dst,
+            trigger_from: f.rule.as_ref().map(|_| "flow"),
+            trigger: f.rule,
+            category: f.category,
+            recorded_in: "traffic_flows",
+            details: BTreeMap::new(),
+        });
+    }
+}
+
+/// What [`Unifi::security_events`] read.
+#[derive(Debug, Clone)]
+pub struct SecurityEvents {
+    /// Newest first.
+    pub events: Vec<ThreatEvent>,
+    /// The log held more than one reading takes: older events are missing.
+    pub truncated: bool,
+    /// Why the traffic flows, which name the rules, could not be read in full.
+    /// `None` when they were.
+    pub flows_problem: Option<String>,
+}
+
+/// The array filters a traffic-flow query must carry, empty meaning no filter.
+pub(crate) const FLOW_FILTERS: [&str; 27] = [
+    "risk",
+    "action",
+    "direction",
+    "protocol",
+    "policy",
+    "policy_type",
+    "service",
+    "source_host",
+    "source_mac",
+    "source_ip",
+    "source_port",
+    "source_network_id",
+    "source_domain",
+    "source_zone_id",
+    "source_region",
+    "destination_host",
+    "destination_mac",
+    "destination_ip",
+    "destination_port",
+    "destination_network_id",
+    "destination_domain",
+    "destination_zone_id",
+    "destination_region",
+    "in_network_id",
+    "out_network_id",
+    "next_ai_query",
+    "except_for",
+];
 
 fn stat_from(d: &Value) -> DeviceStat {
     let sys = d.get("system-stats").cloned().unwrap_or(Value::Null);
@@ -385,33 +648,77 @@ impl Unifi {
         })
     }
 
-    /// Security events of the last `days` days, newest first (the console's v2
-    /// system log, 100 per page, at most 10 pages).
-    pub async fn security_events(&self, ids: &Ids, days: u32) -> R<Vec<ThreatEvent>> {
-        let path = format!(
-            "/v1/connector/consoles/{}/network/v2/api/site/{}/system-log/all",
-            enc(&ids.host),
-            enc(&ids.legacy_site)
-        );
+    /// Security events of the last `days` days, newest first: the console's v2
+    /// system log (100 per page, at most 10 pages), with the matching rule taken
+    /// from the traffic flows. Flows that cannot be read cost the rule names, not
+    /// the events.
+    pub async fn security_events(&self, ids: &Ids, days: u32) -> R<SecurityEvents> {
+        let path = self.site_v2(ids, "system-log/all");
         let to = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         let from = to - i64::from(days) * 86_400_000;
-        let mut out = Vec::new();
+        let mut events: Vec<ThreatEvent> = Vec::new();
         let mut pages = 1i64;
         let mut page = 0i64;
         while page < pages.min(MAX_THREAT_PAGES) {
-            let body = json!({"timestampFrom": from, "timestampTo": to, "categories": ["SECURITY"], "pageNumber": page, "pageSize": 100});
+            let body = json!({"timestampFrom": from, "timestampTo": to, "categories": ["SECURITY"], "pageNumber": page, "pageSize": THREAT_PAGE_SIZE});
             let v = self
                 .send(Some(&ids.host), Method::POST, &path, &[], Some(&body))
                 .await?;
             pages = v.get("total_page_count").and_then(Value::as_i64).unwrap_or(1);
-            out.extend(rows(&v).iter().map(normalize_threat));
+            events.extend(rows(&v).iter().map(normalize_threat));
             page += 1;
         }
-        out.sort_by_key(|e| std::cmp::Reverse(e.t));
-        Ok(out)
+        let truncated = events.len() >= MAX_THREAT_EVENTS;
+        let flows_problem = match self.intrusion_flows(ids, from, to).await {
+            Ok((flows, cut)) => {
+                join_flows(&mut events, flows);
+                cut.then(|| "The console holds more traffic flows than one reading takes, so older events may lack their rule. Ask for fewer days.".to_string())
+            }
+            Err(UpErr::NotFound(_)) | Err(UpErr::Status(405, _)) => {
+                Some("This console does not offer its traffic flows to the API, so rules are named only where the log names them.".to_string())
+            }
+            Err(e) => Some(format!("The traffic flows, which name the rules, could not be read: {e}")),
+        };
+        events.sort_by_key(|e| std::cmp::Reverse(e.t));
+        Ok(SecurityEvents {
+            events,
+            truncated,
+            flows_problem,
+        })
+    }
+
+    fn site_v2(&self, ids: &Ids, what: &str) -> String {
+        format!(
+            "/v1/connector/consoles/{}/network/v2/api/site/{}/{what}",
+            enc(&ids.host),
+            enc(&ids.legacy_site)
+        )
+    }
+
+    /// Flows an intrusion-prevention rule matched, and whether some were left out.
+    async fn intrusion_flows(&self, ids: &Ids, from: i64, to: i64) -> R<(Vec<FlowHit>, bool)> {
+        let path = self.site_v2(ids, "traffic-flows");
+        let (mut out, mut cut) = (vec![], false);
+        for page in 0..MAX_THREAT_PAGES {
+            let mut body = json!({"timestampFrom": from, "timestampTo": to, "pageNumber": page, "pageSize": THREAT_PAGE_SIZE, "search_text": "", "skip_count": false});
+            for f in FLOW_FILTERS {
+                body[f] = json!([]);
+            }
+            body["policy_type"] = json!(["INTRUSION_PREVENTION"]);
+            let v = self
+                .send(Some(&ids.host), Method::POST, &path, &[], Some(&body))
+                .await?;
+            // Checked again here: a console that ignores the filter sends every flow.
+            out.extend(rows(&v).iter().filter_map(flow_hit));
+            cut = v.get("has_next").and_then(Value::as_bool) == Some(true);
+            if !cut {
+                break;
+            }
+        }
+        Ok((out, cut))
     }
 
     // ---- raw calls for the operator tooling -------------------------------------

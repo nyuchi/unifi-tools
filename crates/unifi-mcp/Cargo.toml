@@ -26,6 +26,9 @@ rmcp = { version = "=3.12.0", default-features = false, features = [
   "macros",
   "transport-streamable-http-server",
 ] }
+# Mzizi Roots and tokens: the panels (MCP Apps) are drawn here, server side, as the dashboard's pages are.
+mzizi-roots = { version = "0.12", default-features = false }
+mzizi-tokens = "0.12"
 axum.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

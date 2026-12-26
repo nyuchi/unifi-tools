@@ -5,10 +5,13 @@
 //!
 //! The API key is never printed, logged or put in an error.
 
+pub mod allow_list;
 pub mod config;
 pub mod env;
 pub mod extras;
 pub mod net;
+pub mod raw;
+pub mod redact;
 pub mod tls;
 pub mod unifi;
 pub mod zones;

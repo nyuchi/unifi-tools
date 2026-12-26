@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 use crate::auth::{AuthState, Authenticator, Tier, require_auth};
 use crate::mcp::UnifiMcp;
 use crate::state::AppState;
-use crate::tools::TOOLS;
+use crate::tools;
 
 fn mcp_service(state: &Arc<AppState>, ct: &CancellationToken) -> StreamableHttpService<UnifiMcp, LocalSessionManager> {
     let cfg = StreamableHttpServerConfig::default()
@@ -59,8 +59,7 @@ async fn protected_resource(State(m): State<MetaState>) -> Response {
 }
 
 fn about(st: &AppState) -> Value {
-    let tools: Vec<Value> = TOOLS
-        .iter()
+    let tools: Vec<Value> = tools::listed(st.cfg.writes_enabled)
         .map(|(n, t, w)| json!({"name": n, "tier": t.name(), "write": w}))
         .collect();
     json!({

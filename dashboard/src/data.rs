@@ -185,7 +185,7 @@ pub async fn threats(st: &AppState, site: Option<&str>) -> Value {
         .get(AppState::THREATS_TTL, || async {
             let now = now_ms();
             match st.unifi.security_events(&ids, WINDOW_DAYS).await {
-                Ok(events) => Ok(serde_json::to_value(summarize(&events, now, WINDOW_DAYS)).unwrap_or(Value::Null)),
+                Ok(log) => Ok(serde_json::to_value(summarize(&log.events, now, WINDOW_DAYS)).unwrap_or(Value::Null)),
                 // Older firmware has no system-log endpoint: an empty state, not an error.
                 Err(UpErr::NotFound(_)) | Err(UpErr::Status(405, _)) => {
                     Ok(serde_json::to_value(unsupported(now)).unwrap_or(Value::Null))

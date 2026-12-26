@@ -30,6 +30,24 @@ pub struct SiteData {
     pub legacy_wlanconf: Vec<Value>,
     pub legacy_portforward: Vec<Value>,
     pub legacy_user: Vec<Value>,
+    /// Security log rows; `None` is a console without the log (404).
+    pub system_log: Option<Vec<Value>>,
+    /// Traffic flows; `None` is a console without them (404).
+    pub traffic_flows: Option<Vec<Value>>,
+    /// The settings section with the allow list; `None` is a console without it.
+    pub ips_suppression: Option<Value>,
+}
+
+/// How a console takes a change to a setting.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Settings {
+    Saves,
+    /// 403: the account behind the key may only read.
+    Refuses,
+    /// 200 with `rc: error`.
+    SaysError,
+    /// Says ok and loses the suppressed signatures.
+    LosesAlerts,
 }
 
 pub struct Console {
@@ -46,6 +64,9 @@ pub struct MockState {
     /// Answer this many connector requests with 429 + Retry-After: 1.
     pub throttle: u32,
     pub next_id: u32,
+    /// Answers for other paths under `api/s/{site}/`, on every site.
+    pub extra: Vec<(String, Value)>,
+    pub settings: Settings,
 }
 
 impl MockState {
@@ -73,6 +94,8 @@ impl MockState {
             key: KEY.into(),
             throttle: 0,
             next_id: 1,
+            extra: vec![],
+            settings: Settings::Saves,
         }
     }
 
@@ -149,6 +172,14 @@ fn site(id: &str, legacy: &str, display: &str, tag: &str, wl: u8, ap: u8) -> Sit
             json!({"mac": mac(0x60), "name": format!("{tag}-printer"), "use_fixedip": true, "fixed_ip": format!("10.99.{wl}.60"), "network_id": format!("ln-{t}-wl")}),
             json!({"mac": mac(0x61), "name": "roamer", "use_fixedip": false}),
         ],
+        system_log: None,
+        traffic_flows: None,
+        ips_suppression: Some(
+            json!({"_id": format!("s-{t}-ips"), "key": "ips_suppression", "site_id": format!("ls-{t}"),
+            "alerts": [{"id": 2_100_498, "gid": 1, "type": "all", "category": "emerging-scan", "signature": "ET SCAN made up"}],
+            "whitelist": [{"mode": "ip", "value": "198.51.100.7", "direction": "both"}, {"mode": "subnet", "value": "192.0.2.0/28", "direction": "src"}],
+            "x_later": "kept-as-it-is"}),
+        ),
     }
 }
 
@@ -182,6 +213,7 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
     let path = parts.uri.path().to_string();
     let query = parts.uri.query().unwrap_or("").to_string();
     let mut s = st.lock().unwrap();
+    let s = &mut *s;
     s.calls.push((method.clone(), parts.uri.to_string(), body_s.clone()));
     if parts.headers.get("x-api-key").and_then(|v| v.to_str().ok()) != Some(s.key.as_str()) {
         return reply(401, json!({"code": "UNAUTHORIZED", "message": "invalid key"}));
@@ -211,6 +243,7 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
                 return reply(404, json!({}));
             };
             match rest {
+                ["integration", "v1", "info"] => reply(200, json!({"applicationVersion": "10.6.106"})),
                 ["integration", "v1", "sites"] => {
                     let rows: Vec<Value> = s.consoles[ci]
                         .sites
@@ -274,9 +307,34 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
                     }
                 }
                 ["api", "s", legacy, what @ ..] => {
-                    let Some(site) = s.consoles[ci].sites.iter().find(|x| x.legacy == *legacy) else {
+                    let settings = s.settings;
+                    let Some(site) = s.consoles[ci].sites.iter_mut().find(|x| x.legacy == *legacy) else {
                         return reply(404, json!({}));
                     };
+                    if let Some((_, v)) = s.extra.iter().find(|(p, _)| *p == what.join("/")) {
+                        return reply(200, v.clone());
+                    }
+                    match (method.as_str(), what) {
+                        ("GET", ["rest", "setting", "ips_suppression"]) => {
+                            return reply(200, json!({"data": site.ips_suppression.iter().collect::<Vec<_>>()}));
+                        }
+                        // Like the console: what is sent replaces the whole section.
+                        ("POST", ["set", "setting", "ips_suppression"]) => {
+                            let mut new: Value = serde_json::from_str(&body_s).unwrap_or(json!({}));
+                            match settings {
+                                Settings::Refuses => return reply(403, json!({"meta": {"rc": "error"}})),
+                                Settings::SaysError => {
+                                    return reply(200, json!({"meta": {"rc": "error", "msg": "api.err.Invalid"}}));
+                                }
+                                Settings::LosesAlerts => new["alerts"] = json!([]),
+                                Settings::Saves => {}
+                            }
+                            site.ips_suppression = Some(new.clone());
+                            return reply(200, json!({"meta": {"rc": "ok"}, "data": [new]}));
+                        }
+                        ("GET", _) => {}
+                        _ => return reply(404, json!({})),
+                    }
                     let rows = match what {
                         ["stat", "sta"] => &site.legacy_sta,
                         ["rest", "networkconf"] => &site.legacy_networkconf,
@@ -286,6 +344,59 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
                         _ => return reply(404, json!({})),
                     };
                     reply(200, json!({"data": rows}))
+                }
+                ["v2", "api", "site", legacy, "system-log", "all"] if method == "POST" => {
+                    let Some(log) = s.consoles[ci]
+                        .sites
+                        .iter()
+                        .find(|x| x.legacy == *legacy)
+                        .and_then(|x| x.system_log.as_ref())
+                    else {
+                        return reply(404, json!({}));
+                    };
+                    let b: Value = serde_json::from_str(&body_s).unwrap_or(json!({}));
+                    let n = |k: &str| b[k].as_i64().unwrap_or(0);
+                    let rows: Vec<Value> = log
+                        .iter()
+                        .filter(|r| {
+                            (n("timestampFrom")..=n("timestampTo")).contains(&r["timestamp"].as_i64().unwrap_or(0))
+                        })
+                        .cloned()
+                        .collect();
+                    let size = n("pageSize").max(1) as usize;
+                    let out: Vec<Value> = rows
+                        .iter()
+                        .skip(n("pageNumber") as usize * size)
+                        .take(size)
+                        .cloned()
+                        .collect();
+                    reply(200, json!({"data": out, "total_page_count": rows.len().div_ceil(size)}))
+                }
+                ["v2", "api", "site", legacy, "traffic-flows"] if method == "POST" => {
+                    let Some(flows) = s.consoles[ci]
+                        .sites
+                        .iter()
+                        .find(|x| x.legacy == *legacy)
+                        .and_then(|x| x.traffic_flows.as_ref())
+                    else {
+                        return reply(404, json!({}));
+                    };
+                    let b: Value = serde_json::from_str(&body_s).unwrap_or(json!({}));
+                    // Like the console: every filter must be there as an array.
+                    if !b["risk"].is_array() || !b["except_for"].is_array() {
+                        return reply(400, json!({}));
+                    }
+                    let n = |k: &str| b[k].as_i64().unwrap_or(0);
+                    let (size, page) = (n("pageSize").max(1) as usize, n("pageNumber") as usize);
+                    let rows: Vec<&Value> = flows
+                        .iter()
+                        .filter(|r| (n("timestampFrom")..=n("timestampTo")).contains(&r["time"].as_i64().unwrap_or(0)))
+                        .collect();
+                    let out: Vec<Value> = rows.iter().skip(page * size).take(size).map(|r| (*r).clone()).collect();
+                    reply(
+                        200,
+                        json!({"data": out, "page_number": page, "has_next": rows.len() > (page + 1) * size}),
+                    )
                 }
                 _ => reply(404, json!({})),
             }

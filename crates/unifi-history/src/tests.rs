@@ -181,7 +181,11 @@ fn singapore_day_boundaries_and_threat_summary() {
             local: true,
         },
         trigger: None,
+        trigger_from: None,
+        category: None,
+        recorded_in: "security_log",
         scope: "inbound".into(),
+        details: Default::default(),
     };
     let now = parse_ms("2026-11-21T00:00:00Z").unwrap();
     let s = summarize(

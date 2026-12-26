@@ -9,17 +9,15 @@ Auth modes (all with the same read, write and admin tiers; see [security.md](sec
 
 Doc status below was checked on **2026-12-07** against the pages linked. "Verified" means the snippet's shape was read from the vendor's current documentation in that session; none of them were run against a live UniFi console (no working key was available), only against this repository's mock server in tests.
 
-| Client | Status | Source |
-| --- | --- | --- |
-| Claude Code (CLI) | verified | https://code.claude.com/docs/en/mcp |
-| Claude Code plugin + marketplace | verified by `claude plugin validate` (output in [plugin-validate.txt](plugin-validate.txt)) | the CLI's own validator |
-| Codex CLI | verified | https://learn.chatgpt.com/docs/extend/mcp?surface=cli (redirect target of developers.openai.com/codex/mcp) |
-| Gemini CLI | verified | https://geminicli.com/docs/tools/mcp-server/ |
-| VS Code / Copilot | verified (note the deprecation below) | https://code.visualstudio.com/docs/agents/reference/mcp-configuration |
-| Grok Build | verified | https://docs.grok.com/build/agents-window/mcp |
-| Cursor | partly verified: https://cursor.com/docs/context/mcp redirected to the Grok Build page above, which documents `.cursor/mcp.json` and `${env:NAME}`; Cursor's own page was not read | see Grok Build |
-| Claude.ai / Desktop custom connector | unverified in this session; the steps below are the generic ones | https://support.claude.com (not fetched) |
-| Zed, Windsurf, Goose, OpenCode | **unverified**: only the plain MCP URL and header are given | not fetched |
+- Claude Code (CLI): verified - <https://code.claude.com/docs/en/mcp>
+- Claude Code plugin + marketplace: verified by `claude plugin validate` (output in [plugin-validate.txt](plugin-validate.txt)) - the CLI's own validator
+- Codex CLI: verified - <https://learn.chatgpt.com/docs/extend/mcp?surface=cli> (redirect target of developers.openai.com/codex/mcp)
+- Gemini CLI: verified - <https://geminicli.com/docs/tools/mcp-server/>
+- VS Code / Copilot: verified (note the deprecation below) - <https://code.visualstudio.com/docs/agents/reference/mcp-configuration>
+- Grok Build: verified - <https://docs.grok.com/build/agents-window/mcp>
+- Cursor: partly verified: <https://cursor.com/docs/context/mcp> redirected to the Grok Build page above, which documents `.cursor/mcp.json` and `${env:NAME}`; Cursor's own page was not read - see Grok Build
+- Claude.ai / Desktop custom connector: unverified in this session; the steps below are the generic ones - <https://support.claude.com> (not fetched)
+- Zed, Windsurf, Goose, OpenCode: **unverified**: only the plain MCP URL and header are given - not fetched
 
 ## Claude Code
 
@@ -40,6 +38,8 @@ For an OAuth-protected remote server (Access or OIDC mode): `claude mcp add --tr
 ## Claude.ai and Claude Desktop (custom connector)
 
 Needs a public HTTPS URL and Access or OIDC mode (OAuth). Settings, Connectors, add a custom connector, URL `https://mcp.example.com/mcp`. Claude finds the OAuth metadata and your identity provider signs you in. Keep writes off (`UNIFI_WRITES_ENABLED=false`) until you trust the setup.
+
+These apps can also draw `unifi_show_panel` as a panel in the conversation (MCP Apps). Claude Code answers it in words.
 
 ## Codex CLI (`~/.codex/config.toml`)
 

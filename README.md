@@ -6,7 +6,7 @@
 
 Tools for UniFi networks, all in Rust, all through the official **Site Manager cloud API** (`https://api.ui.com`, one API key, many consoles and sites):
 
-- **MCP server** for AI clients: read tools, and gated, audited write tools (restart a device, power-cycle a PoE port, guest access, firewall bindings).
+- **MCP server** for AI clients: one tool, `unifi_execute`, that reads anything the console knows and can change nothing, and gated, audited changes in a tool of their own (restart a device, power-cycle a PoE port, guest access, firewall bindings) that is listed only when switched on. In clients that support MCP Apps, `unifi_show_panel` draws threats, devices or connected clients as a panel in the conversation.
 - **Poller**: records latency, device up/down, clients, WAN rates, gateway load and service checks; alerts on transitions; serves Prometheus metrics.
 - **Dashboard** (Axum; pages are phase 2): the JSON API is live, the pages come next.
 - **`unifi-ops` CLI**: connection test, firewall bindings, VLAN baseline, monitoring checks and SNMPv3/IPFIX/syslog setup, history housekeeping.
@@ -39,17 +39,17 @@ Apple `container`: [docs/apple-container.md](docs/apple-container.md). Bare bina
 
 ## Layout
 
-| Path | What |
-| --- | --- |
-| `crates/unifi-client` | the one UniFi client (Site Manager and connector APIs, rate limiter, zone logic) |
-| `crates/unifi-mcp` | the MCP server (14 tools, three tiers) |
-| `crates/unifi-poller` | the watchdog |
-| `crates/unifi-history` | tick model, day-file store, buckets, probes, threat summary |
-| `crates/unifi-monitoring` | managed monitoring bindings, acceptance checks, SNMPv3/IPFIX/syslog |
-| `crates/unifi-ops` | the CLI |
-| `crates/bundu-access-jwt`, `crates/bundu-static-tokens` | self-contained auth crates (Access/OIDC JWT, hashed bearer tokens) |
-| `dashboard` | the Axum dashboard skeleton ([phase 2](dashboard/README.md)) |
-| `plugin/` (skills, manifest, `.mcp.json`), `.claude-plugin/marketplace.json`, `server.json` | agent skills, plugin, registry metadata |
+| Path                                                                                        | What                                                                             |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `crates/unifi-client`                                                                       | the one UniFi client (Site Manager and connector APIs, rate limiter, zone logic) |
+| `crates/unifi-mcp`                                                                          | the MCP server (16 tools, three tiers)                                           |
+| `crates/unifi-poller`                                                                       | the watchdog                                                                     |
+| `crates/unifi-history`                                                                      | tick model, day-file store, buckets, probes, threat summary                      |
+| `crates/unifi-monitoring`                                                                   | managed monitoring bindings, acceptance checks, SNMPv3/IPFIX/syslog              |
+| `crates/unifi-ops`                                                                          | the CLI                                                                          |
+| `crates/bundu-access-jwt`, `crates/bundu-static-tokens`                                     | self-contained auth crates (Access/OIDC JWT, hashed bearer tokens)               |
+| `dashboard`                                                                                 | the Axum dashboard skeleton ([phase 2](dashboard/README.md))                     |
+| `plugin/` (skills, manifest, `.mcp.json`), `.claude-plugin/marketplace.json`, `server.json` | agent skills, plugin, registry metadata                                          |
 
 ## Monitoring stacks
 
@@ -58,5 +58,7 @@ UniFi data and alerts live here. Infrastructure monitoring (Prometheus, Loki, Gr
 ## More
 
 [Security and threat model](docs/security.md) · [FAQ and troubleshooting](docs/faq.md) · [Publishing checklist](docs/publish-checklist.md) · [Privacy](docs/privacy.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
+Copyright 2026 Nyuchi Africa (PVT) Ltd. Developed by Bryan Fawcett.
 
 Licence: Apache-2.0. Portions derive from an Apache-2.0 monitoring toolkit; see [NOTICE](NOTICE).

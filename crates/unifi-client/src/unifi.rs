@@ -1,6 +1,8 @@
 //! The UniFi upstream: the Site Manager API at `https://api.ui.com` and the
 //! console's Network Integration API behind its connector bridge
-//! (`/v1/connector/consoles/{hostId}/network/...`).
+//! (`/v1/connector/consoles/{hostId}/network/...`). With `UNIFI_LOCAL` the client talks to one
+//! console directly instead (`https://<console>/proxy/network/...`), trusting its certificate by
+//! the SHA-256 in `UNIFI_CERT_SHA256`.
 //!
 //! The API key is read from its file on every request, sent only as the
 //! `X-API-KEY` header (marked sensitive), and appears in no log, error or
@@ -444,6 +446,9 @@ struct Caches {
     macs: HashMap<(String, String), (Instant, MacMap)>,
 }
 
+/// The id of the one console in local mode.
+pub const LOCAL_HOST: &str = "local";
+
 /// Called with the outcome of each upstream request (an HTTP status or `network_error`).
 pub type Observer = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -480,7 +485,7 @@ fn choices(list: &HostList) -> String {
 }
 
 impl Unifi {
-    fn flight_lock(&self, key: &str) -> Arc<Mutex<()>> {
+    pub(crate) fn flight_lock(&self, key: &str) -> Arc<Mutex<()>> {
         let mut m = self.flight.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() > 256 {
             m.retain(|_, v| Arc::strong_count(v) > 1);
@@ -490,7 +495,10 @@ impl Unifi {
 
     pub fn new(cfg: &UnifiCfg, observer: Option<Observer>) -> Result<Self, String> {
         Ok(Self {
-            http: crate::tls::http_client(cfg.timeout)?,
+            http: match cfg.cert_sha256 {
+                Some(pin) => crate::tls::pinned_http_client(cfg.timeout, pin)?,
+                None => crate::tls::http_client(cfg.timeout)?,
+            },
             cfg: cfg.clone(),
             observer,
             caches: Mutex::new(Caches::default()),
@@ -578,7 +586,7 @@ impl Unifi {
         let mut hv = HeaderValue::from_str(&key)
             .map_err(|_| UpErr::NoKey("the key file holds characters not valid in a header".into()))?;
         hv.set_sensitive(true);
-        let url = format!("{}{}", self.cfg.base_url, path);
+        let url = format!("{}{}", self.cfg.base_url, self.route(path));
         for attempt in 0..2 {
             if let Some(c) = console {
                 self.throttle(c).await?;
@@ -882,7 +890,32 @@ impl Unifi {
 
     // ---- reads ------------------------------------------------------------------
 
+    /// The path to ask for. Through the cloud it is the connector path; on a console reached
+    /// directly (`UNIFI_LOCAL`) the same call lives under `/proxy/network/...`.
+    fn route(&self, path: &str) -> String {
+        if self.cfg.local
+            && let Some(rest) = path.strip_prefix("/v1/connector/consoles/")
+            && let Some(i) = rest.find("/network/")
+        {
+            return format!("/proxy{}", &rest[i..]);
+        }
+        path.to_string()
+    }
+
     pub async fn sites(&self) -> R<Vec<Value>> {
+        if self.cfg.local {
+            let rows = self.list_all(LOCAL_HOST, "/proxy/network/integration/v1/sites").await?;
+            return Ok(rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "hostId": LOCAL_HOST,
+                        "siteId": s(r, "id"),
+                        "meta": {"name": os(r, "internalReference").or_else(|| os(r, "name")).unwrap_or_else(|| "default".into())},
+                    })
+                })
+                .collect());
+        }
         Ok(self
             .cloud("/v1/sites")
             .await?
@@ -893,6 +926,10 @@ impl Unifi {
     }
 
     pub async fn hosts_raw(&self) -> R<Vec<Value>> {
+        if self.cfg.local {
+            let name = crate::config::host_authority(&self.cfg.base_url).unwrap_or_else(|| "console".into());
+            return Ok(vec![json!({"id": LOCAL_HOST, "name": name})]);
+        }
         Ok(self
             .cloud("/v1/hosts")
             .await?
@@ -903,6 +940,22 @@ impl Unifi {
     }
 
     pub async fn device_groups(&self) -> R<Vec<Value>> {
+        if self.cfg.local {
+            let mut devices = Vec::new();
+            for (site, _) in self.site_list(LOCAL_HOST).await? {
+                let path = format!("/proxy/network/integration/v1/sites/{}/devices", enc(&site));
+                for mut d in self.list_all(LOCAL_HOST, &path).await? {
+                    // the cloud calls it `status: online`; the console says `state: ONLINE`
+                    let status = s(&d, "state").to_lowercase();
+                    d["status"] = json!(status);
+                    devices.push(d);
+                }
+            }
+            let name = crate::config::host_authority(&self.cfg.base_url).unwrap_or_else(|| "console".into());
+            return Ok(vec![
+                json!({"hostId": LOCAL_HOST, "hostName": name, "devices": devices}),
+            ]);
+        }
         Ok(self
             .cloud("/v1/devices")
             .await?
@@ -1226,7 +1279,7 @@ impl Unifi {
         self.caches.lock().await.macs.insert(key, (Instant::now(), map));
         hit.ok_or_else(|| {
             UpErr::Other(format!(
-                "No device on {} / {} matches MAC {mac}. Use a MAC from unifi_list_devices.",
+                "No device on {} / {} matches MAC {mac}. Use a MAC from the device list.",
                 ids.host_name, ids.site_name
             ))
         })
@@ -1479,5 +1532,44 @@ mod flight_tests {
         );
         let same = tokio::time::timeout(std::time::Duration::from_millis(100), slow.lock()).await;
         assert!(same.is_err(), "the same key waits");
+    }
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+
+    fn unifi(local: bool) -> Unifi {
+        let get = |k: &str| match k {
+            "UNIFI_BASE_URL" => Some("https://console.example".to_string()),
+            "UNIFI_LOCAL" if local => Some("true".to_string()),
+            "UNIFI_CERT_SHA256" if local => Some("ab".repeat(32)),
+            _ => None,
+        };
+        Unifi::new(&UnifiCfg::load(&get, false).unwrap(), None).unwrap()
+    }
+
+    #[test]
+    fn local_mode_routes_connector_paths_to_the_console() {
+        let u = unifi(true);
+        assert_eq!(
+            u.route("/v1/connector/consoles/local/network/integration/v1/sites/s1/clients"),
+            "/proxy/network/integration/v1/sites/s1/clients"
+        );
+        assert_eq!(
+            u.route("/v1/connector/consoles/local/network/v2/api/site/default/system-log/all"),
+            "/proxy/network/v2/api/site/default/system-log/all"
+        );
+        assert_eq!(
+            u.route("/proxy/network/integration/v1/sites"),
+            "/proxy/network/integration/v1/sites"
+        );
+    }
+
+    #[test]
+    fn cloud_mode_leaves_paths_alone() {
+        let u = unifi(false);
+        let p = "/v1/connector/consoles/abc/network/integration/v1/sites";
+        assert_eq!(u.route(p), p);
     }
 }

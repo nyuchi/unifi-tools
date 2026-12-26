@@ -1,91 +1,69 @@
-//! Round icons: every icon sits in a circle and every stroke has round caps
-//! and joins. No square corners, no external icon set, no image request.
+//! Icons from the Mzizi icon set: plain strokes on a 24px grid at 1.75 weight, drawn in
+//! `currentColor`, with round caps and joins and no plate behind them. The paths are the
+//! registry's `site-icons` glyphs (`mzizi get_component site-icons`); `wifi`, `network` and
+//! `lock` are not in that set and are drawn in the same style from Lucide, Mzizi's icon
+//! library. The size comes from the stylesheet (17px in rows and buttons, 21px in card
+//! titles, the nearest Mzizi numbers above the library's 16 and 20). No external icon font, no image request.
 
 use mzizi_roots::Node;
 
-fn el(tag: &'static str, attrs: &[(&str, &str)]) -> Node {
-    Node::element(tag, attrs, vec![])
-}
-
 fn path(d: &str) -> Node {
-    el("path", &[("d", d)])
+    Node::element("path", &[("d", d)], vec![])
 }
 
-fn dot(cx: &str, cy: &str) -> Node {
-    el(
-        "circle",
-        &[
-            ("cx", cx),
-            ("cy", cy),
-            ("r", "1.2"),
-            ("fill", "currentColor"),
-            ("stroke", "none"),
-        ],
-    )
-}
-
-/// The glyph (inside a 24 by 24 box) for an icon name. Unknown names get a plain dot.
-fn glyph(name: &str) -> Vec<Node> {
+/// The stroke paths (a 24 by 24 box) for an icon, chosen by what the icon means here.
+/// Unknown names get the plain `info` glyph.
+fn glyph(name: &str) -> &'static [&'static str] {
     match name {
-        "overview" => vec![path("M7 14.5l3-3.5 2.5 2.5L17 9")],
-        "devices" => vec![
-            path("M7.5 14h9"),
-            path("M9.5 14v-1.5a2.5 2.5 0 0 1 5 0V14"),
-            dot("9.5", "16.5"),
-            dot("14.5", "16.5"),
+        // pages and cards
+        "overview" => &["M3 12h4l3-8 4 16 3-8h4"],
+        "devices" => &["M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"],
+        "clients" => &["M9 11a4 4 0 100-8 4 4 0 000 8zM2 20a7 7 0 0114 0M16 3.5a4 4 0 010 7.5M18 13.5a7 7 0 014 6.5"],
+        "threats" => &["M12 3.5l9.5 16.5h-19L12 3.5zM12 10v4M12 17h.01"],
+        "history" => &["M3 12a9 9 0 103-6.7M3 4v4h4M12 7v5l3 2"],
+        "firewall" => &["M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"],
+        // connection kinds
+        "wifi" => &[
+            "M12 20h.01",
+            "M2 8.82a15 15 0 0 1 20 0",
+            "M5 12.859a10 10 0 0 1 14 0",
+            "M8.5 16.429a5 5 0 0 1 7 0",
         ],
-        "clients" => vec![
-            el("circle", &[("cx", "12"), ("cy", "10"), ("r", "2.5")]),
-            path("M7.5 17c.8-2.2 2.6-3.2 4.5-3.2s3.7 1 4.5 3.2"),
-        ],
-        "threats" => vec![path("M12 7.5v5"), dot("12", "16")],
-        "history" => vec![path("M12 7.5V12l3 1.8")],
-        "firewall" => vec![path("M7.5 9h9"), path("M7.5 12h9"), path("M7.5 15h9")],
-        "wifi" => vec![
-            path("M7 11.5a7 7 0 0 1 10 0"),
-            path("M9.2 13.8a4 4 0 0 1 5.6 0"),
-            dot("12", "16.2"),
-        ],
-        "wired" => vec![path("M7.5 12h9"), dot("7.5", "12"), dot("16.5", "12")],
-        "ok" => vec![path("M8 12.3l2.7 2.7L16 9.5")],
-        "warn" => vec![path("M12 8v4.5"), dot("12", "15.8")],
-        "down" => vec![path("M9 9l6 6"), path("M15 9l-6 6")],
-        "site" => vec![el("circle", &[("cx", "12"), ("cy", "12"), ("r", "4")]), dot("12", "12")],
-        "lock" => vec![path("M9.5 11V9.5a2.5 2.5 0 0 1 5 0V11"), path("M9 11h6v4.5H9z")],
-        _ => vec![dot("12", "12")],
+        "wired" => &["M9 3h6v5H9zM2 16h6v5H2zM16 16h6v5h-6zM5 16v-3h14v3M12 13V8"],
+        // status
+        "ok" => &["M5 13l4 4L19 7"],
+        "warn" => &["M12 3.5l9.5 16.5h-19L12 3.5zM12 10v4M12 17h.01"],
+        "down" => &["M6 18L18 6M6 6l12 12"],
+        "info" => &["M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 8h.01"],
+        // places and account
+        "site" => &["M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"],
+        "zones" => &["M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"],
+        "lock" => &["M5 13a2 2 0 012-2h10a2 2 0 012 2v6a2 2 0 01-2 2H7a2 2 0 01-2-2v-6zM7 11V7a5 5 0 0110 0v4"],
+        "key" => &["M8 15a4 4 0 100-8 4 4 0 000 8zM12 11h9M18 11v3M15 11v2"],
+        "sign-out" => &["M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"],
+        _ => &["M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 8h.01"],
     }
 }
 
-/// A round icon. Decorative: the text next to it carries the meaning.
+/// An icon. Decorative: the text next to it carries the meaning, so it is hidden from
+/// assistive technology.
 pub fn icon(name: &str) -> Node {
-    let mut kids = vec![el(
-        "circle",
-        &[
-            ("cx", "12"),
-            ("cy", "12"),
-            ("r", "11"),
-            ("fill", "currentColor"),
-            ("fill-opacity", "0.14"),
-            ("stroke", "none"),
-        ],
-    )];
-    kids.extend(glyph(name));
     Node::element(
         "svg",
         &[
             ("class", "icon"),
             ("viewBox", "0 0 24 24"),
-            ("width", "24"),
-            ("height", "24"),
+            ("width", "17"),
+            ("height", "17"),
             ("aria-hidden", "true"),
             ("focusable", "false"),
             ("fill", "none"),
             ("stroke", "currentColor"),
-            ("stroke-width", "1.7"),
+            ("stroke-width", "1.75"),
             ("stroke-linecap", "round"),
             ("stroke-linejoin", "round"),
         ],
-        kids,
+        glyph(name).iter().map(|d| path(d)).collect(),
     )
 }
 
@@ -94,18 +72,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_icon_is_round() {
+    fn every_icon_is_a_plain_mzizi_stroke() {
         for n in [
             "overview", "devices", "clients", "threats", "history", "firewall", "wifi", "wired", "ok", "warn", "down",
-            "site", "lock", "x",
+            "info", "site", "zones", "lock", "key", "sign-out", "unknown",
         ] {
             let html = mzizi_roots::render_to_string(&[icon(n)]);
+            assert!(html.contains("stroke=\"currentColor\""), "{n}");
+            assert!(html.contains("stroke-width=\"1.75\""), "{n}");
             assert!(
                 html.contains("stroke-linecap=\"round\"") && html.contains("stroke-linejoin=\"round\""),
                 "{n}"
             );
-            assert!(html.contains("<circle cx=\"12\" cy=\"12\" r=\"11\""), "{n}");
-            assert!(!html.contains("<rect"), "{n}: no square shapes");
+            assert!(html.contains("aria-hidden=\"true\""), "{n}");
+            assert!(
+                !html.contains("<circle") && !html.contains("<rect"),
+                "{n}: no plate, no shapes"
+            );
+            assert!(html.contains("<path"), "{n}");
         }
     }
 }

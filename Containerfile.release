@@ -1,0 +1,18 @@
+# The release image: the already-built, already-tested static binaries and nothing else.
+# main-release.yml lays them out as <arch>/<program> (amd64, arm64) and builds this file with that
+# folder as the context, so the image holds exactly what the release ships and builds in about a
+# minute. Containerfile builds everything from source instead (a local build).
+FROM gcr.io/distroless/static-debian12:nonroot
+ARG TARGETARCH
+LABEL org.opencontainers.image.title="UniFi" \
+      org.opencontainers.image.description="UniFi MCP server, poller, dashboard and operator CLI" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.source="https://github.com/nyuchi/unifi-tools"
+COPY ${TARGETARCH}/ /usr/local/bin/
+USER 65532:65532
+WORKDIR /data
+ENV DATA_DIR=/data
+EXPOSE 4311
+ENTRYPOINT ["/usr/local/bin/unifi-mcp"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/usr/local/bin/unifi-ops", "healthcheck", "http://127.0.0.1:4311/healthz"]
