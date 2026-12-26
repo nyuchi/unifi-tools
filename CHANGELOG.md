@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Several API keys: the key file may hold one per line (`#` comments allowed). Console, site and device lists are merged over all keys and each console is read and changed with a key that sees it. `status` adds `key_count` and `key_errors`; a rejected key is named by position and the others keep working. Needed for consoles in a UniFi Fabric, where one key does not see everything. (Refs #19)
+
 ## 0.1.0 (unreleased)
 
 - Rust workspace: `unifi-client`, `unifi-mcp`, `unifi-poller`, `unifi-history`, `unifi-monitoring`, `unifi-ops`, `bundu-access-jwt`, `bundu-static-tokens` and the `dashboard` skeleton.

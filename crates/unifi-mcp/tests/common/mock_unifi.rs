@@ -58,6 +58,8 @@ pub struct Console {
 
 pub struct MockState {
     pub consoles: Vec<Console>,
+    /// Further keys, each with the consoles only it can see (as a key made in a Fabric does).
+    pub other_keys: Vec<(String, Vec<String>)>,
     /// (method, path-with-query, body)
     pub calls: Vec<(String, String, String)>,
     pub key: String,
@@ -92,6 +94,7 @@ impl MockState {
             ],
             calls: vec![],
             key: KEY.into(),
+            other_keys: vec![],
             throttle: 0,
             next_id: 1,
             extra: vec![],
@@ -215,9 +218,26 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
     let mut s = st.lock().unwrap();
     let s = &mut *s;
     s.calls.push((method.clone(), parts.uri.to_string(), body_s.clone()));
-    if parts.headers.get("x-api-key").and_then(|v| v.to_str().ok()) != Some(s.key.as_str()) {
+    let sent = parts
+        .headers
+        .get("x-api-key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let other = s
+        .other_keys
+        .iter()
+        .find(|(k, _)| *k == sent)
+        .map(|(_, ids)| ids.clone());
+    if sent != s.key && other.is_none() {
         return reply(401, json!({"code": "UNAUTHORIZED", "message": "invalid key"}));
     }
+    // The first key sees every console no other key claims.
+    let claimed: Vec<String> = s.other_keys.iter().flat_map(|(_, ids)| ids.clone()).collect();
+    let sees = |id: &str| match &other {
+        Some(ids) => ids.iter().any(|x| x == id),
+        None => !claimed.iter().any(|x| x == id),
+    };
     let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     if seg.len() > 2 && seg[1] == "connector" && s.throttle > 0 {
         s.throttle -= 1;
@@ -228,17 +248,20 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
     match seg.as_slice() {
         ["v1", "hosts"] => reply(
             200,
-            json!({"data": s.consoles.iter().map(|c| json!({"id": c.id, "reportedState": {"name": c.name}, "ipAddress": "203.0.113.5"})).collect::<Vec<_>>()}),
+            json!({"data": s.consoles.iter().filter(|c| sees(&c.id)).map(|c| json!({"id": c.id, "reportedState": {"name": c.name}, "ipAddress": "203.0.113.5"})).collect::<Vec<_>>()}),
         ),
         ["v1", "sites"] => reply(
             200,
-            json!({"data": s.consoles.iter().flat_map(|c| c.sites.iter().map(move |x| json!({"hostId": c.id, "siteId": x.id, "meta": {"name": x.legacy, "desc": x.display, "timezone": "UTC"}, "statistics": {"counts": {"totalDevice": x.devices.len()}}}))).collect::<Vec<_>>()}),
+            json!({"data": s.consoles.iter().filter(|c| sees(&c.id)).flat_map(|c| c.sites.iter().map(move |x| json!({"hostId": c.id, "siteId": x.id, "meta": {"name": x.legacy, "desc": x.display, "timezone": "UTC"}, "statistics": {"counts": {"totalDevice": x.devices.len()}}}))).collect::<Vec<_>>()}),
         ),
         ["v1", "devices"] => reply(
             200,
-            json!({"data": s.consoles.iter().map(|c| json!({"hostId": c.id, "hostName": c.name, "devices": c.sites.iter().flat_map(|x| x.devices.iter().map(|d| json!({"id": d["id"], "mac": d["macAddress"], "name": d["name"], "model": d["model"], "ip": d["ipAddress"], "productLine": "network", "status": if d["name"].as_str().unwrap_or("").ends_with("AP") && c.id == "console-b" { "offline" } else { "online" }, "version": "7.0.1", "firmwareStatus": "upToDate"}))).collect::<Vec<_>>()})).collect::<Vec<_>>()}),
+            json!({"data": s.consoles.iter().filter(|c| sees(&c.id)).map(|c| json!({"hostId": c.id, "hostName": c.name, "devices": c.sites.iter().flat_map(|x| x.devices.iter().map(|d| json!({"id": d["id"], "mac": d["macAddress"], "name": d["name"], "model": d["model"], "ip": d["ipAddress"], "productLine": "network", "status": if d["name"].as_str().unwrap_or("").ends_with("AP") && c.id == "console-b" { "offline" } else { "online" }, "version": "7.0.1", "firmwareStatus": "upToDate"}))).collect::<Vec<_>>()})).collect::<Vec<_>>()}),
         ),
         ["v1", "connector", "consoles", cid, "network", rest @ ..] => {
+            if !sees(cid) {
+                return reply(403, json!({"message": "not your console"}));
+            }
             let Some(ci) = s.consoles.iter().position(|c| c.id == *cid) else {
                 return reply(404, json!({}));
             };
