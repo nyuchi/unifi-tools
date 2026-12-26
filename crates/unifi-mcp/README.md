@@ -9,11 +9,11 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 
 ## Tools (2, or 3 with changes switched on)
 
-| Tool               | Tier  | What                                                                                                          |
-| ------------------ | ----- | ------------------------------------------------------------------------------------------------------------- |
-| `unifi_execute`    | read  | run one read operation; it can change nothing                                                                 |
-| `unifi_show_panel` | read  | a visual panel: threats, devices or connected clients                                                         |
-| `unifi_change`     | write | run one of five changes; listed only with `UNIFI_WRITES_ENABLED=true` (firewall bindings need the admin tier) |
+| Tool               | Tier  | What                                                                                                                              |
+| ------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `unifi_execute`    | read  | run one read operation; it can change nothing                                                                                     |
+| `unifi_show_panel` | read  | a visual panel: threats, devices or connected clients                                                                             |
+| `unifi_change`     | write | run one of seven changes; listed only with `UNIFI_WRITES_ENABLED=true` (firewall bindings and the allow list need the admin tier) |
 
 `unifi_execute` and `unifi_change` both take `{"operation": NAME, "arguments": {...}}`. They are two tools so that allowing the first in a client never allows a change.
 
@@ -31,13 +31,15 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 | `threats`                    | intrusion events: rule, severity, action, source, paged                  |
 | `read_path`                  | any other path of the console's Network application, as UniFi answers it |
 
-| Operation of `unifi_change` | Tier  | What                                    |
-| --------------------------- | ----- | --------------------------------------- |
-| `restart_device`            | write | restart a device by MAC                 |
-| `power_cycle_port`          | write | power-cycle one PoE port                |
-| `guest_access`              | write | authorize or revoke guest access        |
-| `firewall_binding_add`      | admin | create one `bind: <label>` ALLOW policy |
-| `firewall_binding_remove`   | admin | delete the `bind: <label>` policy       |
+| Operation of `unifi_change` | Tier  | What                                      |
+| --------------------------- | ----- | ----------------------------------------- |
+| `restart_device`            | write | restart a device by MAC                   |
+| `power_cycle_port`          | write | power-cycle one PoE port                  |
+| `guest_access`              | write | authorize or revoke guest access          |
+| `firewall_binding_add`      | admin | create one `bind: <label>` ALLOW policy   |
+| `firewall_binding_remove`   | admin | delete the `bind: <label>` policy         |
+| `allow_list_add`            | admin | stop intrusion prevention for one address |
+| `allow_list_remove`         | admin | check that address again                  |
 
 All tools declare `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, a title and an `outputSchema`; results are bounded (lists take `limit` up to 200 and `offset`; a result over 90 KB is refused). Field names are snake_case (`product_line`, `connected_at`). An argument an operation does not have is an error, never ignored.
 
@@ -68,9 +70,18 @@ Reads take optional `host_id` and `site_id`. With exactly one console (or one si
 
 ### Write rules
 
-A write runs only if all of these hold: the caller's tier (restart, power-cycle, guest: write; firewall bindings: admin), `UNIFI_WRITES_ENABLED=true`, `confirm: true`, the per-caller write rate limit, and the audit log accepting the entry (when `UNIFI_AUDIT_FILE` is set, an unwritable file blocks the write). `dry_run: true` previews and changes nothing; it works with the writes switch off and does not need `confirm` (`unifi_change` is then not listed, but answers). Refusals name what is missing, for example `needs the unifi:write permission (your email must be in UNIFI_WRITE_EMAILS ...)`.
+A write runs only if all of these hold: the caller's tier (restart, power-cycle, guest: write; firewall bindings and the allow list: admin), `UNIFI_WRITES_ENABLED=true`, `confirm: true`, the per-caller write rate limit, and the audit log accepting the entry (when `UNIFI_AUDIT_FILE` is set, an unwritable file blocks the write). `dry_run: true` previews and changes nothing; it works with the writes switch off and does not need `confirm` (`unifi_change` is then not listed, but answers). Refusals name what is missing, for example `needs the unifi:write permission (your email must be in UNIFI_WRITE_EMAILS ...)`.
 
 Firewall changes only ever touch policies whose name starts with `bind:`. `add` creates a one-way ALLOW with return traffic between two **private** addresses in different zones for 1 to 16 ports, resolving each zone through the network that owns the address (never by zone name; duplicate zone names are refused) and refusing a name that already exists. `remove` matches the exact name, only user-defined policies, and re-checks the prefix before deleting. A policy not named `bind: ...` cannot be edited or deleted by any operation.
+
+The allow list (`allow_list_add`, `allow_list_remove`) is the console's Security Detection Allow List: traffic to and from an address on it is not checked by intrusion prevention, for any device on the site.
+
+- **One address at a time.** One IPv4 address of one host. No range or subnet, not `0.0.0.0`, and no loopback, link-local, multicast or broadcast address. Adding a private address is allowed, and the preview says that this device is then no longer watched.
+- **Nothing else changes.** The console replaces its whole `ips_suppression` section on a write. So the section is read just before, one entry of the list is changed, and the other entries, the suppressed signatures and any field this version does not know go back as they came. A list in an unknown form is left alone.
+- **Checked.** The section is read back. If anything but the one entry differs, the answer is an error that names it.
+- **Undo.** The preview and the answer show the list before and after, and the call that takes the change back.
+
+This path (`api/s/{site}/set/setting/ips_suppression`) is the console's own, not in Ubiquiti's documented API. An older console that keeps the list elsewhere is refused.
 
 ### Audit
 

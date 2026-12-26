@@ -159,7 +159,7 @@ impl UnifiMcp {
 
     #[tool(
         title = "Change something on UniFi",
-        description = "WRITE. Make one change on an explicit host_id and site_id: restart_device {mac}; power_cycle_port {mac, port}; guest_access {client_id, authorize, time_limit_minutes} (these need unifi:write); firewall_binding_add {client_ip, server_ip, ports, label}; firewall_binding_remove {label} (unifi:admin; only policies named `bind: ` are ever touched). Preview with dry_run: true, confirm with the user naming the device, then run with confirm: true. Audited and rate limited. unifi_execute help {operation} explains the arguments.",
+        description = "WRITE. Make one change on an explicit host_id and site_id: restart_device {mac}; power_cycle_port {mac, port}; guest_access {client_id, authorize, time_limit_minutes} (these need unifi:write); firewall_binding_add {client_ip, server_ip, ports, label}; firewall_binding_remove {label} (unifi:admin; only policies named `bind: ` are ever touched); allow_list_add {address}; allow_list_remove {address} (unifi:admin; one address on the intrusion-prevention allow list, whose traffic is then not checked). Preview with dry_run: true, confirm with the user naming the device or address, then run with confirm: true. Audited and rate limited. unifi_execute help {operation} explains the arguments.",
         input_schema = in_schema::<ChangeArgs>(),
         output_schema = out_schema::<tools::WriteOut>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
@@ -228,7 +228,7 @@ impl ServerHandler for UnifiMcp {
         ServerConfig::new(caps)
             .with_server_info(Implementation::new("unifi-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "UniFi MCP: read UniFi consoles with unifi_execute, one operation at a time; start with operation help or status. Pass host_id and site_id when more than one console or site exists. When the person wants to see their network, unifi_show_panel draws it. unifi_execute only reads. Changes are a separate tool, unifi_change, listed only when the server allows them; it needs the write tier (firewall bindings: admin), explicit host_id and site_id, and confirm: true (or dry_run: true to preview). Never ask for or expect Wi-Fi passphrases.",
+                "UniFi MCP: read UniFi consoles with unifi_execute, one operation at a time; start with operation help or status. Pass host_id and site_id when more than one console or site exists. When the person wants to see their network, unifi_show_panel draws it. unifi_execute only reads. Changes are a separate tool, unifi_change, listed only when the server allows them; it needs the write tier (firewall bindings and the allow list: admin), explicit host_id and site_id, and confirm: true (or dry_run: true to preview). Never ask for or expect Wi-Fi passphrases.",
             )
     }
 

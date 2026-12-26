@@ -485,7 +485,7 @@ fn choices(list: &HostList) -> String {
 }
 
 impl Unifi {
-    fn flight_lock(&self, key: &str) -> Arc<Mutex<()>> {
+    pub(crate) fn flight_lock(&self, key: &str) -> Arc<Mutex<()>> {
         let mut m = self.flight.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() > 256 {
             m.retain(|_, v| Arc::strong_count(v) > 1);
