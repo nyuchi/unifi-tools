@@ -242,6 +242,8 @@ pub struct StatusOut {
     pub key_names: Vec<String>,
     /// Keys UniFi rejected, by name; their consoles are missing from the counts.
     pub key_errors: Vec<String>,
+    /// Connections that did not answer; their sites and devices are missing from the counts.
+    pub connection_errors: Vec<String>,
 }
 
 pub async fn status(st: &AppState) -> ToolRes {
@@ -270,6 +272,7 @@ pub async fn status(st: &AppState) -> ToolRes {
         key_count: key_names.len(),
         key_names,
         key_errors,
+        connection_errors: st.unifi.connection_errors(),
     })
 }
 

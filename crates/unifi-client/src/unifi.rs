@@ -464,6 +464,10 @@ pub struct Unifi {
     windows: std::sync::Mutex<HashMap<String, VecDeque<Instant>>>,
     /// Which key sees each console, learnt from the Site Manager lists. Only used with several keys.
     owners: std::sync::Mutex<HashMap<String, String>>,
+    /// Consoles reached directly, by the name that is their host id.
+    direct: Vec<(String, Unifi)>,
+    /// Connections that failed the last time a list was read, with why.
+    unreachable: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
     /// Keys UniFi rejected: name and what it answered.
     rejected: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
 }
@@ -498,7 +502,13 @@ impl Unifi {
     }
 
     pub fn new(cfg: &UnifiCfg, observer: Option<Observer>) -> Result<Self, String> {
+        let mut direct = Vec::new();
+        for (name, one) in &cfg.consoles {
+            direct.push((name.clone(), Unifi::new(one, observer.clone())?));
+        }
         Ok(Self {
+            direct,
+            unreachable: std::sync::Mutex::default(),
             http: match cfg.cert_sha256 {
                 Some(pin) => crate::tls::pinned_http_client(cfg.timeout, pin)?,
                 None => crate::tls::http_client(cfg.timeout)?,
@@ -578,6 +588,23 @@ impl Unifi {
 
     /// Like `send`, also returning the HTTP status of a successful answer.
     pub(crate) async fn send_status(
+        &self,
+        console: Option<&str>,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&Value>,
+    ) -> R<(u16, Value)> {
+        if let Some(host) = console
+            && let Some((_, one)) = self.direct.iter().find(|(n, _)| n == host)
+        {
+            return one.send_keyed(Some(LOCAL_HOST), method, path, query, body).await;
+        }
+        self.send_keyed(console, method, path, query, body).await
+    }
+
+    /// One request over this connection, with the key that sees the console.
+    async fn send_keyed(
         &self,
         console: Option<&str>,
         method: Method,
@@ -993,6 +1020,56 @@ impl Unifi {
     }
 
     pub async fn sites(&self) -> R<Vec<Value>> {
+        let mut parts = vec![(None, self.own_sites().await)];
+        for (name, one) in &self.direct {
+            parts.push((Some(name.as_str()), one.own_sites().await));
+        }
+        self.gather(parts)
+    }
+
+    /// The rows of every connection, a direct console's under its name. A connection that fails
+    /// is noted and the others still answer; when all fail, the first failure is the answer.
+    fn gather(&self, parts: Vec<(Option<&str>, R<Vec<Value>>)>) -> R<Vec<Value>> {
+        let mut out = Vec::new();
+        let mut first = None;
+        let mut answered = false;
+        for (name, part) in parts {
+            let label = name.unwrap_or("main");
+            let mut failed = self.unreachable.lock().unwrap_or_else(|e| e.into_inner());
+            match part {
+                Ok(mut rows) => {
+                    answered = true;
+                    failed.remove(label);
+                    if let Some(n) = name {
+                        for row in &mut rows {
+                            row["hostId"] = json!(n);
+                            if row.get("hostName").is_some() {
+                                row["hostName"] = json!(n);
+                            }
+                        }
+                    }
+                    out.append(&mut rows);
+                }
+                Err(e) => {
+                    tracing::warn!("UniFi connection {label}: {e}");
+                    failed.insert(label.to_string(), format!("{label}: {e}"));
+                    first.get_or_insert(e);
+                }
+            }
+        }
+        match first {
+            Some(e) if !answered => Err(e),
+            _ => Ok(out),
+        }
+    }
+
+    /// Why each failing connection failed, the last time it was asked.
+    pub fn connection_errors(&self) -> Vec<String> {
+        let failed = self.unreachable.lock().unwrap_or_else(|e| e.into_inner());
+        failed.values().cloned().collect()
+    }
+
+    async fn own_sites(&self) -> R<Vec<Value>> {
         if self.cfg.local {
             let rows = self.list_all(LOCAL_HOST, "/proxy/network/integration/v1/sites").await?;
             return Ok(rows
@@ -1010,6 +1087,14 @@ impl Unifi {
     }
 
     pub async fn hosts_raw(&self) -> R<Vec<Value>> {
+        let mut rows = self
+            .gather(vec![(None, self.own_hosts().await)])
+            .or_else(|e| if self.direct.is_empty() { Err(e) } else { Ok(Vec::new()) })?;
+        rows.extend(self.direct.iter().map(|(n, _)| json!({"id": n, "name": n})));
+        Ok(rows)
+    }
+
+    async fn own_hosts(&self) -> R<Vec<Value>> {
         if self.cfg.local {
             let name = crate::config::host_authority(&self.cfg.base_url).unwrap_or_else(|| "console".into());
             return Ok(vec![json!({"id": LOCAL_HOST, "name": name})]);
@@ -1018,6 +1103,14 @@ impl Unifi {
     }
 
     pub async fn device_groups(&self) -> R<Vec<Value>> {
+        let mut parts = vec![(None, self.own_device_groups().await)];
+        for (name, one) in &self.direct {
+            parts.push((Some(name.as_str()), one.own_device_groups().await));
+        }
+        self.gather(parts)
+    }
+
+    async fn own_device_groups(&self) -> R<Vec<Value>> {
         if self.cfg.local {
             let mut devices = Vec::new();
             for (site, _) in self.site_list(LOCAL_HOST).await? {
