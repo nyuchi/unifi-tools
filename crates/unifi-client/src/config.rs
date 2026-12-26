@@ -50,11 +50,23 @@ impl std::fmt::Debug for KeySource {
 }
 
 impl KeySource {
-    pub async fn read(&self) -> Result<String, String> {
-        match self {
-            KeySource::File(f) => f.read().await,
-            KeySource::Inline(v) => Ok(v.clone()),
+    /// The keys, one per line; blank lines and `#` comments are skipped. A key made inside a
+    /// UniFi Fabric sees only that Fabric, so seeing everything can take several.
+    pub async fn keys(&self) -> Result<Vec<String>, String> {
+        let raw = match self {
+            KeySource::File(f) => f.read().await?,
+            KeySource::Inline(v) => v.clone(),
+        };
+        let keys: Vec<String> = raw
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(str::to_string)
+            .collect();
+        if keys.is_empty() {
+            return Err("the key file holds no key".into());
         }
+        Ok(keys)
     }
 }
 

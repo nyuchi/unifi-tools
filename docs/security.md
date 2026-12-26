@@ -6,7 +6,7 @@
 - Read-only by default. A write runs only if: the caller's tier allows it (restart, power-cycle, guest access: write; firewall bindings and the allow list: admin), `UNIFI_WRITES_ENABLED=true`, the call has `confirm: true` (a `dry_run: true` preview needs neither), the per-caller write rate limit allows it, and the audit log accepts the entry.
 - Firewall changes only touch policies named `bind: ...` (or `mon: ...` from `unifi-ops monitoring`); system-defined and derived policies are never changed. Zones are resolved through the network that owns an address, and two zones with one name stop the operation.
 - The intrusion-prevention allow list takes one IPv4 address per change, never a range. The rest of its settings section is sent back unchanged and the result is read back. An address on it is no longer checked for any device, so treat an addition like opening a port.
-- The API key is a file (`UNIFI_API_KEY_FILE`, a container or systemd secret), re-read on every request, sent only as the `X-API-KEY` header, never logged or printed, and redirects are never followed. Plain `http://` upstreams are refused except on loopback.
+- The API key is a file (`UNIFI_API_KEY_FILE`, a container or systemd secret), re-read on every request, sent only as the `X-API-KEY` header, never logged or printed, and redirects are never followed. The file may hold several keys, one per line; each request carries only the key that sees the console asked for. Plain `http://` upstreams are refused except on loopback.
 
 ## Authentication modes (same tiers in each)
 

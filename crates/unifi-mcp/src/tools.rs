@@ -236,6 +236,10 @@ pub struct StatusOut {
     pub device_count: usize,
     pub online_devices: usize,
     pub writes_enabled: bool,
+    /// Keys in the key file.
+    pub key_count: usize,
+    /// Keys UniFi rejected, by position; their consoles are missing from the counts.
+    pub key_errors: Vec<String>,
 }
 
 pub async fn status(st: &AppState) -> ToolRes {
@@ -248,6 +252,7 @@ pub async fn status(st: &AppState) -> ToolRes {
         .iter()
         .flat_map(|g| g.get("devices").and_then(Value::as_array).into_iter().flatten())
         .collect();
+    let (key_count, key_errors) = st.unifi.key_state().await;
     to_value(&StatusOut {
         ok: true,
         base_url: st.unifi.base_url().to_string(),
@@ -260,6 +265,8 @@ pub async fn status(st: &AppState) -> ToolRes {
             .filter(|d| d.get("status").and_then(Value::as_str) == Some("online"))
             .count(),
         writes_enabled: st.cfg.writes_enabled,
+        key_count,
+        key_errors,
     })
 }
 

@@ -462,6 +462,10 @@ pub struct Unifi {
     flight: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Request times per console: the cloud connector allows about 100 a minute each.
     windows: std::sync::Mutex<HashMap<String, VecDeque<Instant>>>,
+    /// Which key sees each console, learnt from the Site Manager lists. Only used with several keys.
+    owners: std::sync::Mutex<HashMap<String, String>>,
+    /// Keys UniFi rejected, by position in the key file (from 1).
+    rejected: std::sync::Mutex<std::collections::BTreeMap<usize, String>>,
 }
 
 #[derive(Default)]
@@ -504,6 +508,8 @@ impl Unifi {
             caches: Mutex::new(Caches::default()),
             flight: std::sync::Mutex::default(),
             windows: std::sync::Mutex::new(HashMap::new()),
+            owners: std::sync::Mutex::default(),
+            rejected: std::sync::Mutex::default(),
         })
     }
 
@@ -524,7 +530,7 @@ impl Unifi {
     pub async fn probe_key_file(&self) -> Result<(), String> {
         match &self.cfg.key {
             None => Err("UNIFI_API_KEY_FILE is not set".into()),
-            Some(f) => f.read().await.map(|_| ()),
+            Some(f) => f.keys().await.map(|_| ()),
         }
     }
 
@@ -579,11 +585,95 @@ impl Unifi {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> R<(u16, Value)> {
-        let key = match &self.cfg.key {
-            None => return Err(UpErr::NoKey("UNIFI_API_KEY_FILE is not set".into())),
-            Some(f) => f.read().await.map_err(UpErr::NoKey)?,
+        let keys = self.keys().await?;
+        let key = match console {
+            Some(host) if keys.len() > 1 && !self.cfg.local => self.key_for(host, &keys).await?,
+            _ => keys[0].clone(),
         };
-        let mut hv = HeaderValue::from_str(&key)
+        self.send_with(&key, console, method, path, query, body).await
+    }
+
+    async fn keys(&self) -> R<Vec<String>> {
+        match &self.cfg.key {
+            None => Err(UpErr::NoKey("UNIFI_API_KEY_FILE is not set".into())),
+            Some(f) => f.keys().await.map_err(UpErr::NoKey),
+        }
+    }
+
+    /// The key that sees `host`. A console not met yet makes the console lists be read once.
+    async fn key_for(&self, host: &str, keys: &[String]) -> R<String> {
+        let known = || {
+            let owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
+            owners.get(host).filter(|k| keys.contains(k)).cloned()
+        };
+        if let Some(k) = known() {
+            return Ok(k);
+        }
+        self.cloud_list("/v1/hosts", &["id"]).await?;
+        Ok(known().unwrap_or_else(|| keys[0].clone()))
+    }
+
+    /// The rows of a Site Manager list, merged over every key. A rejected key is noted and the
+    /// others still answer; any other failure fails the call, so no console goes missing quietly.
+    async fn cloud_list(&self, path: &str, identity: &[&str]) -> R<Vec<Value>> {
+        let keys = self.keys().await?;
+        let owner_field = if path == "/v1/hosts" { "id" } else { "hostId" };
+        let mut out: Vec<Value> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut rejection = None;
+        let mut answered = false;
+        for (i, key) in keys.iter().enumerate() {
+            let v = match self.send_with(key, None, Method::GET, path, &[], None).await {
+                Ok((_, v)) => v,
+                Err(UpErr::KeyRejected(status)) => {
+                    let note = format!("key {} of {} rejected by UniFi (HTTP {status})", i + 1, keys.len());
+                    tracing::warn!("{note}");
+                    self.rejected
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(i + 1, note);
+                    rejection = Some(UpErr::KeyRejected(status));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            answered = true;
+            self.rejected.lock().unwrap_or_else(|e| e.into_inner()).remove(&(i + 1));
+            for row in v.get("data").and_then(Value::as_array).into_iter().flatten() {
+                let host = s(row, owner_field);
+                if !host.is_empty() {
+                    let mut owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
+                    owners.insert(host, key.clone());
+                }
+                let id: Vec<String> = identity.iter().map(|f| s(row, f)).collect();
+                if id.iter().all(String::is_empty) || seen.insert(id) {
+                    out.push(row.clone());
+                }
+            }
+        }
+        match rejection {
+            Some(e) if !answered => Err(e),
+            _ => Ok(out),
+        }
+    }
+
+    /// How many keys are configured, and which of them UniFi last rejected.
+    pub async fn key_state(&self) -> (usize, Vec<String>) {
+        let count = self.keys().await.map_or(0, |k| k.len());
+        let rejected = self.rejected.lock().unwrap_or_else(|e| e.into_inner());
+        (count, rejected.range(..=count).map(|(_, v)| v.clone()).collect())
+    }
+
+    async fn send_with(
+        &self,
+        key: &str,
+        console: Option<&str>,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&Value>,
+    ) -> R<(u16, Value)> {
+        let mut hv = HeaderValue::from_str(key)
             .map_err(|_| UpErr::NoKey("the key file holds characters not valid in a header".into()))?;
         hv.set_sensitive(true);
         let url = format!("{}{}", self.cfg.base_url, self.route(path));
@@ -668,10 +758,6 @@ impl Unifi {
             };
         }
         Err(UpErr::RateLimited(None))
-    }
-
-    pub(crate) async fn cloud(&self, path: &str) -> R<Value> {
-        self.send(None, Method::GET, path, &[], None).await
     }
 
     pub(crate) async fn con_get(&self, host: &str, path: &str) -> R<Value> {
@@ -916,13 +1002,7 @@ impl Unifi {
                 })
                 .collect());
         }
-        Ok(self
-            .cloud("/v1/sites")
-            .await?
-            .get("data")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default())
+        self.cloud_list("/v1/sites", &["hostId", "siteId"]).await
     }
 
     pub async fn hosts_raw(&self) -> R<Vec<Value>> {
@@ -930,13 +1010,7 @@ impl Unifi {
             let name = crate::config::host_authority(&self.cfg.base_url).unwrap_or_else(|| "console".into());
             return Ok(vec![json!({"id": LOCAL_HOST, "name": name})]);
         }
-        Ok(self
-            .cloud("/v1/hosts")
-            .await?
-            .get("data")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default())
+        self.cloud_list("/v1/hosts", &["id"]).await
     }
 
     pub async fn device_groups(&self) -> R<Vec<Value>> {
@@ -956,13 +1030,7 @@ impl Unifi {
                 json!({"hostId": LOCAL_HOST, "hostName": name, "devices": devices}),
             ]);
         }
-        Ok(self
-            .cloud("/v1/devices")
-            .await?
-            .get("data")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default())
+        self.cloud_list("/v1/devices", &["hostId"]).await
     }
 
     /// Client placement from the console's stat/sta. Best effort: a missing
