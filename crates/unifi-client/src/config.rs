@@ -114,6 +114,9 @@ pub struct UnifiCfg {
     /// SHA-256 of the console's TLS certificate (the leaf, DER). A console's own certificate names
     /// no public host, so it is trusted by this pin instead of the public roots.
     pub cert_sha256: Option<[u8; 32]>,
+    /// Further consoles reached directly, next to the connection above: (name, settings). The
+    /// name is the console's `host_id`.
+    pub consoles: Vec<(String, UnifiCfg)>,
 }
 
 /// A SHA-256 fingerprint as hex, with or without `:` separators.
@@ -145,7 +148,7 @@ impl UnifiCfg {
         if local && cert_sha256.is_none() {
             return Err("UNIFI_LOCAL needs UNIFI_CERT_SHA256 (the console certificate's SHA-256)".into());
         }
-        Ok(UnifiCfg {
+        let mut cfg = UnifiCfg {
             base_url: match val("UNIFI_BASE_URL") {
                 Some(u) => trim_url(&u, "UNIFI_BASE_URL")?,
                 None => "https://api.ui.com".to_string(),
@@ -158,7 +161,27 @@ impl UnifiCfg {
             max_bytes: parse_num("UNIFI_MAX_BYTES", val("UNIFI_MAX_BYTES"), 4_194_304usize, 1_024)?,
             local,
             cert_sha256,
-        })
+            consoles: Vec::new(),
+        };
+        for name in csv(&val("UNIFI_CONSOLES").unwrap_or_default()) {
+            if !valid_key_name(&name) || name == "local" || cfg.consoles.iter().any(|(n, _)| *n == name) {
+                return Err("UNIFI_CONSOLES takes different names of letters, digits, - or _ (not \"local\")".into());
+            }
+            let prefix = format!("UNIFI_CONSOLE_{}_", name.to_ascii_uppercase().replace('-', "_"));
+            let need = |what: &str| val(&format!("{prefix}{what}")).ok_or_else(|| format!("{prefix}{what} is not set"));
+            let url = need("URL")?;
+            let mut one = cfg.clone();
+            one.consoles = Vec::new();
+            one.base_url = trim_url(&url, &format!("{prefix}URL"))?;
+            one.cert_sha256 = Some(parse_sha256(&need("CERT_SHA256")?)?);
+            one.key = Some(KeySource::File(SecretFile {
+                path: PathBuf::from(need("API_KEY_FILE")?),
+            }));
+            one.local = true;
+            one.default_host_id = None;
+            cfg.consoles.push((name, one));
+        }
+        Ok(cfg)
     }
 }
 

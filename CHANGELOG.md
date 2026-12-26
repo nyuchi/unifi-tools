@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Direct consoles: `UNIFI_CONSOLES` names consoles reached directly, next to the main connection, each with its own address, certificate pin and key file. For a key made inside a console, which the cloud does not accept. `status` adds `connection_errors`; a console that is down no longer hides the others. (Refs #19)
+
 - Named keys: a line in the key file may be `name: key`. `status` reports `key_names`, and errors name the key. `unifi-ops keys list|add|remove|rename` manages the file; `add` tests the key with UniFi before saving it and never prints it. (Refs #19)
 - Several API keys: the key file may hold one per line (`#` comments allowed). Console, site and device lists are merged over all keys and each console is read and changed with a key that sees it. `status` adds `key_count` and `key_errors`; a rejected key is named by position and the others keep working. Needed for consoles in a UniFi Fabric, where one key does not see everything. (Refs #19)
 
