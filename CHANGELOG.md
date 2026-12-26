@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Named keys: a line in the key file may be `name: key`. `status` reports `key_names`, and errors name the key. `unifi-ops keys list|add|remove|rename` manages the file; `add` tests the key with UniFi before saving it and never prints it. (Refs #19)
 - Several API keys: the key file may hold one per line (`#` comments allowed). Console, site and device lists are merged over all keys and each console is read and changed with a key that sees it. `status` adds `key_count` and `key_errors`; a rejected key is named by position and the others keep working. Needed for consoles in a UniFi Fabric, where one key does not see everything. (Refs #19)
 
 ## 0.1.0 (unreleased)

@@ -464,8 +464,8 @@ pub struct Unifi {
     windows: std::sync::Mutex<HashMap<String, VecDeque<Instant>>>,
     /// Which key sees each console, learnt from the Site Manager lists. Only used with several keys.
     owners: std::sync::Mutex<HashMap<String, String>>,
-    /// Keys UniFi rejected, by position in the key file (from 1).
-    rejected: std::sync::Mutex<std::collections::BTreeMap<usize, String>>,
+    /// Keys UniFi rejected: name and what it answered.
+    rejected: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Default)]
@@ -588,12 +588,12 @@ impl Unifi {
         let keys = self.keys().await?;
         let key = match console {
             Some(host) if keys.len() > 1 && !self.cfg.local => self.key_for(host, &keys).await?,
-            _ => keys[0].clone(),
+            _ => keys[0].1.clone(),
         };
         self.send_with(&key, console, method, path, query, body).await
     }
 
-    async fn keys(&self) -> R<Vec<String>> {
+    async fn keys(&self) -> R<Vec<(String, String)>> {
         match &self.cfg.key {
             None => Err(UpErr::NoKey("UNIFI_API_KEY_FILE is not set".into())),
             Some(f) => f.keys().await.map_err(UpErr::NoKey),
@@ -601,16 +601,16 @@ impl Unifi {
     }
 
     /// The key that sees `host`. A console not met yet makes the console lists be read once.
-    async fn key_for(&self, host: &str, keys: &[String]) -> R<String> {
+    async fn key_for(&self, host: &str, keys: &[(String, String)]) -> R<String> {
         let known = || {
             let owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
-            owners.get(host).filter(|k| keys.contains(k)).cloned()
+            owners.get(host).filter(|k| keys.iter().any(|(_, x)| x == *k)).cloned()
         };
         if let Some(k) = known() {
             return Ok(k);
         }
         self.cloud_list("/v1/hosts", &["id"]).await?;
-        Ok(known().unwrap_or_else(|| keys[0].clone()))
+        Ok(known().unwrap_or_else(|| keys[0].1.clone()))
     }
 
     /// The rows of a Site Manager list, merged over every key. A rejected key is noted and the
@@ -622,23 +622,23 @@ impl Unifi {
         let mut seen = std::collections::HashSet::new();
         let mut rejection = None;
         let mut answered = false;
-        for (i, key) in keys.iter().enumerate() {
+        for (name, key) in &keys {
             let v = match self.send_with(key, None, Method::GET, path, &[], None).await {
                 Ok((_, v)) => v,
                 Err(UpErr::KeyRejected(status)) => {
-                    let note = format!("key {} of {} rejected by UniFi (HTTP {status})", i + 1, keys.len());
+                    let note = format!("key \"{name}\" rejected by UniFi (HTTP {status})");
                     tracing::warn!("{note}");
                     self.rejected
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .insert(i + 1, note);
+                        .insert(name.clone(), note);
                     rejection = Some(UpErr::KeyRejected(status));
                     continue;
                 }
                 Err(e) => return Err(e),
             };
             answered = true;
-            self.rejected.lock().unwrap_or_else(|e| e.into_inner()).remove(&(i + 1));
+            self.rejected.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
             for row in v.get("data").and_then(Value::as_array).into_iter().flatten() {
                 let host = s(row, owner_field);
                 if !host.is_empty() {
@@ -657,11 +657,15 @@ impl Unifi {
         }
     }
 
-    /// How many keys are configured, and which of them UniFi last rejected.
-    pub async fn key_state(&self) -> (usize, Vec<String>) {
-        let count = self.keys().await.map_or(0, |k| k.len());
+    /// The names of the configured keys, and which of them UniFi last rejected.
+    pub async fn key_state(&self) -> (Vec<String>, Vec<String>) {
+        let names: Vec<String> = self
+            .keys()
+            .await
+            .map_or_else(|_| Vec::new(), |k| k.into_iter().map(|(n, _)| n).collect());
         let rejected = self.rejected.lock().unwrap_or_else(|e| e.into_inner());
-        (count, rejected.range(..=count).map(|(_, v)| v.clone()).collect())
+        let errors = names.iter().filter_map(|n| rejected.get(n).cloned()).collect();
+        (names, errors)
     }
 
     async fn send_with(
