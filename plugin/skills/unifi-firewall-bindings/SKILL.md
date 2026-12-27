@@ -19,6 +19,10 @@ A binding is one one-way ALLOW policy, with return traffic, between two private 
 6. Verify with `firewall_policies` (`bindings_only: true`) and report the new policy.
 7. To remove: `firewall_binding_remove` with the label, `dry_run: true` first, then `confirm: true` after approval. Only `bind:` policies can be removed.
 
+## A whole zone for one device
+
+`firewall_zone_access_add` with `client_ip` and `to_zone` lets one private address reach every address and port in one internal zone. Use it only when the user asks for a device that may go everywhere there, such as the computer they administer from. Same steps: preview, their yes to that zone, then run. `firewall_binding_remove` takes it back.
+
 ## Rules
 
 - Writes need the admin tier and `UNIFI_WRITES_ENABLED=true` on the server. If refused, say which permission is missing; do not look for another way.

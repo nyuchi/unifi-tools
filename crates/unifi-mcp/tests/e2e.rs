@@ -775,6 +775,14 @@ async fn writes_are_blocked_unless_the_switch_is_on_but_dry_run_previews() {
         ),
         ("unifi_allow_list_add", json!({"address": "203.0.113.9"})),
         ("unifi_allow_list_remove", json!({"address": "198.51.100.7"})),
+        (
+            "unifi_signature_allow_add",
+            json!({"address": "10.99.20.10", "signature_id": 5, "signature": "made up", "category": "emerging-scan"}),
+        ),
+        (
+            "unifi_firewall_zone_access_add",
+            json!({"client_ip": "10.99.20.10", "to_zone": "Workloads"}),
+        ),
     ];
     for (tool, a) in &tools {
         let r = call(&admin, tool, with(with(t(A, A1), a.clone()), json!({"confirm": true}))).await;

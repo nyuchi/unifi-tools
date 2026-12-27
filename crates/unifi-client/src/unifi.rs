@@ -407,6 +407,49 @@ pub fn binding_body(name: &str, src: &ZoneRef, dst: &ZoneRef, a: Ipv4Addr, b: Ip
     )
 }
 
+/// One address to everything in a zone, one way, any protocol and port.
+pub fn zone_access_body(name: &str, src: &ZoneRef, dst: &ZoneRef, client: Ipv4Addr) -> Value {
+    json!({
+        "name": name,
+        "description": "managed: zone-access",
+        "enabled": true,
+        "loggingEnabled": true,
+        "action": {"type": "ALLOW", "allowReturnTraffic": true},
+        "source": {"zoneId": src.id, "trafficFilter": {"type": "IP_ADDRESS", "ipAddressFilter": ip_filter(client)}},
+        "destination": {"zoneId": dst.id},
+        "ipProtocolScope": {"ipVersion": "IPV4"},
+    })
+}
+
+/// Zones that lead out of the local networks: never opened as a whole.
+const OUTER_ZONES: [&str; 2] = ["external", "gateway"];
+
+/// The internal zone a caller named, in any case.
+pub fn inner_zone(name: &str, zones: &[ZoneRef]) -> Result<ZoneRef, String> {
+    let name = name.trim();
+    if OUTER_ZONES.iter().any(|z| z.eq_ignore_ascii_case(name)) {
+        return Err(format!(
+            "to_zone cannot be {name}: only a zone of local networks can be opened to a device."
+        ));
+    }
+    let mut hits = zones.iter().filter(|z| z.name.eq_ignore_ascii_case(name));
+    match (hits.next(), hits.next()) {
+        (Some(z), None) => Ok(z.clone()),
+        (Some(_), Some(_)) => Err(format!(
+            "Two zones are called {name:?} but for upper and lower case. Rename one in the UniFi UI first."
+        )),
+        _ => Err(format!(
+            "There is no zone {name:?} here. Zones: {}.",
+            zones
+                .iter()
+                .map(|z| z.name.as_str())
+                .filter(|n| !OUTER_ZONES.iter().any(|z| z.eq_ignore_ascii_case(n)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
 // ---- the client ---------------------------------------------------------------
 
 /// What a caller named: a console and a site, either optional (reads) or both
@@ -1469,16 +1512,7 @@ impl Unifi {
         spec: &PolicySpec<'_>,
         must_touch_zone_name: Option<&str>,
     ) -> R<BindingPlan> {
-        let base = Self::integ(ids);
-        let zrows = self.list_all(&ids.host, &format!("{base}/firewall/zones")).await?;
-        let zones: Vec<ZoneRef> = zrows
-            .iter()
-            .map(|z| ZoneRef {
-                id: s(z, "id"),
-                name: s(z, "name"),
-            })
-            .collect();
-        assert_unique_zone_names(&zones).map_err(UpErr::Other)?;
+        let zones = self.zone_refs(ids).await?;
         if let Some(zn) = must_touch_zone_name
             && !zones.iter().any(|z| z.name == zn)
         {
@@ -1509,6 +1543,59 @@ impl Unifi {
             src_zone: src,
             dst_zone: dst,
         })
+    }
+
+    /// Every zone of the site; two with one name stop the operation.
+    async fn zone_refs(&self, ids: &Ids) -> R<Vec<ZoneRef>> {
+        let path = format!("{}/firewall/zones", Self::integ(ids));
+        let zones: Vec<ZoneRef> = self
+            .list_all(&ids.host, &path)
+            .await?
+            .iter()
+            .map(|z| ZoneRef {
+                id: s(z, "id"),
+                name: s(z, "name"),
+            })
+            .collect();
+        assert_unique_zone_names(&zones).map_err(UpErr::Other)?;
+        Ok(zones)
+    }
+
+    /// Build the `bind:` policy that lets one address into a whole zone, and name the
+    /// networks in it. Nothing is changed; `create_binding` makes it.
+    pub async fn plan_zone_access(
+        &self,
+        ids: &Ids,
+        client: Ipv4Addr,
+        to_zone: &str,
+        label: Option<&str>,
+    ) -> R<(BindingPlan, Vec<String>)> {
+        let zones = self.zone_refs(ids).await?;
+        let dst = inner_zone(to_zone, &zones).map_err(UpErr::Other)?;
+        let nets = self.net_infos(ids).await?;
+        let src = zone_for_ip(client, &nets, &zones).map_err(UpErr::Other)?;
+        if src.id == dst.id {
+            return Err(UpErr::Other(format!(
+                "{client} is in the {} zone itself: no policy is needed.",
+                dst.name
+            )));
+        }
+        let name = match label {
+            Some(l) => format!("{BIND_PREFIX}{l}"),
+            None => format!("{BIND_PREFIX}{client} -> {} zone", dst.name),
+        };
+        let inside = nets
+            .iter()
+            .filter(|n| n.zone_id == dst.id)
+            .map(|n| n.name.clone())
+            .collect();
+        let plan = BindingPlan {
+            body: zone_access_body(&name, &src, &dst, client),
+            name,
+            src_zone: src,
+            dst_zone: dst,
+        };
+        Ok((plan, inside))
     }
 
     /// Create the planned `bind:` policy; refuses when one of that name exists.

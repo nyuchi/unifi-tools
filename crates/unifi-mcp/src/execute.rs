@@ -141,6 +141,12 @@ pub const OPS: &[Op] = &[
         in_schema::<tools::BindAddArgs>,
     ),
     change(
+        "firewall_zone_access_add",
+        Tier::Admin,
+        "Let one private address reach everything in one zone: one one-way ALLOW policy named `bind: <label>`. firewall_binding_remove takes it back.",
+        in_schema::<tools::ZoneAccessArgs>,
+    ),
+    change(
         "firewall_binding_remove",
         Tier::Admin,
         "Delete the policy named `bind: <label>`; no other policy can be touched.",
@@ -157,6 +163,18 @@ pub const OPS: &[Op] = &[
         Tier::Admin,
         "Take one address off the intrusion-prevention allow list, so that its traffic is checked again.",
         in_schema::<tools::AllowListArgs>,
+    ),
+    change(
+        "signature_allow_add",
+        Tier::Admin,
+        "Exempt one device from one intrusion-prevention signature that is wrong about it; all others still check it.",
+        in_schema::<tools::SignatureAllowArgs>,
+    ),
+    change(
+        "signature_allow_remove",
+        Tier::Admin,
+        "Take that exemption back, so that the signature checks the device again.",
+        in_schema::<tools::SignatureDisallowArgs>,
     ),
 ];
 
@@ -388,9 +406,12 @@ pub async fn run_change(st: &AppState, c: &Caller, name: &str, args: &Map<String
         "power_cycle_port" => tools::power_cycle_port(st, c, &parse(o, args)?).await,
         "guest_access" => tools::guest_access(st, c, &parse(o, args)?).await,
         "firewall_binding_add" => tools::binding_add(st, c, &parse(o, args)?).await,
+        "firewall_zone_access_add" => tools::zone_access_add(st, c, &parse(o, args)?).await,
         "firewall_binding_remove" => tools::binding_remove(st, c, &parse(o, args)?).await,
         "allow_list_add" => tools::allow_list_add(st, c, &parse(o, args)?).await,
         "allow_list_remove" => tools::allow_list_remove(st, c, &parse(o, args)?).await,
+        "signature_allow_add" => tools::signature_allow_add(st, c, &parse(o, args)?).await,
+        "signature_allow_remove" => tools::signature_allow_remove(st, c, &parse(o, args)?).await,
         _ => Err(bad("This change is not available.")),
     }
 }
