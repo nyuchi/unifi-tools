@@ -103,7 +103,7 @@ async fn help_lists_every_read_explains_each_and_mentions_changes_only_when_they
     let c = as_user(&on, READER).await;
     let r = ask(&c, "help", json!({})).await;
     assert_eq!(r.structured["changes"]["tool"], "unifi_change");
-    assert_eq!(r.structured["changes"]["operations"].as_array().unwrap().len(), 7);
+    assert_eq!(r.structured["changes"]["operations"].as_array().unwrap().len(), 10);
     assert!(!ask(&c, "help", json!({"operation": "restart_device"})).await.is_error);
 }
 
@@ -666,4 +666,210 @@ async fn allow_list_changes_at_the_same_moment_keep_each_other() {
         assert!(!r.is_error, "{}", r.text);
     }
     assert_eq!(section(&h, 0, 0)["whitelist"].as_array().unwrap().len(), 5);
+}
+
+// ---- one device, one signature -----------------------------------------------------------
+
+fn exempt(address: &str, id: u32, extra: Value) -> Value {
+    let mut a = json!({"host_id": A, "site_id": A1, "address": address, "signature_id": id,
+        "signature": "ET SCAN also made up", "category": "emerging-scan"});
+    a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    a
+}
+
+#[tokio::test]
+async fn one_device_is_exempted_from_one_signature_read_back_and_undone() {
+    let h = start(Opts::writes()).await;
+    let c = as_user(&h, ADMIN).await;
+    let (before, others) = (section(&h, 0, 0), (section(&h, 0, 1), section(&h, 1, 0)));
+    let args = |extra| exempt("10.99.20.10", 2_100_500, extra);
+
+    let r = change(&c, "signature_allow_add", args(json!({"dry_run": true}))).await;
+    assert!(!r.is_error, "{}", r.text);
+    let entry = json!({"id": 2_100_500, "gid": 1, "type": "track", "category": "emerging-scan",
+        "signature": "ET SCAN also made up",
+        "tracking": [{"mode": "ip", "value": "10.99.20.10", "direction": "src"}]});
+    assert_eq!(r.structured["plan"]["signature_before"], Value::Null);
+    assert_eq!(r.structured["plan"]["signature_after"], entry);
+    assert!(h.mock.writes().is_empty() && h.audit_lines().is_empty());
+
+    let r = change(&c, "signature_allow_add", args(json!({"confirm": true}))).await;
+    assert!(!r.is_error, "{}", r.text);
+    let mut want = before.clone();
+    want["alerts"].as_array_mut().unwrap().push(entry);
+    assert_eq!(section(&h, 0, 0), want, "the allow list and the other signature stay");
+    assert_eq!((section(&h, 0, 1), section(&h, 1, 0)), others);
+    let lines = audited(&h, 2).await;
+    assert_eq!(
+        (&lines[0]["event"], &lines[1]["event"]),
+        (&json!("attempt"), &json!("ok"))
+    );
+    assert_eq!(lines[0]["detail"]["signature_id"], 2_100_500);
+
+    // The undo is in the answer, and so is the undo of the undo.
+    let mut undo = r.structured["plan"]["undo"].clone();
+    for want in [&before, &want, &before] {
+        let mut a = undo["arguments"].clone();
+        a["confirm"] = json!(true);
+        let r = change(&c, undo["operation"].as_str().unwrap(), a).await;
+        assert!(!r.is_error, "{}", r.text);
+        assert_eq!(&section(&h, 0, 0), want);
+        undo = r.structured["plan"]["undo"].clone();
+    }
+}
+
+#[tokio::test]
+async fn only_an_admin_can_exempt_and_never_everybody() {
+    let h = start(Opts::writes()).await;
+    for who in [READER, WRITER] {
+        let c = as_user(&h, who).await;
+        let r = change(
+            &c,
+            "signature_allow_add",
+            exempt("10.99.20.10", 5, json!({"confirm": true})),
+        )
+        .await;
+        assert!(r.is_error && r.text.contains("unifi:admin"), "{who}: {}", r.text);
+    }
+    let c = as_user(&h, ADMIN).await;
+    for (why, a) in [
+        ("a range", exempt("10.99.20.0/24", 5, json!({"confirm": true}))),
+        ("everybody", exempt("0.0.0.0", 5, json!({"confirm": true}))),
+        ("no signature", exempt("10.99.20.10", 0, json!({"confirm": true}))),
+        (
+            "an odd category",
+            exempt("10.99.20.10", 5, json!({"confirm": true, "category": "A B"})),
+        ),
+        (
+            "an odd side",
+            exempt("10.99.20.10", 5, json!({"confirm": true, "side": "any"})),
+        ),
+        ("no confirm", exempt("10.99.20.10", 5, json!({}))),
+        (
+            "allowed for everybody already",
+            exempt("10.99.20.10", 2_100_498, json!({"confirm": true})),
+        ),
+    ] {
+        let r = change(&c, "signature_allow_add", a).await;
+        assert!(r.is_error, "{why}: {}", r.text);
+    }
+    assert!(h.mock.writes().is_empty(), "{:?}", h.mock.writes());
+}
+
+#[tokio::test]
+async fn an_exemption_that_did_not_work_is_never_called_done() {
+    use mock_unifi::Settings;
+    for (settings, says) in [
+        (Settings::Refuses, "may read but not change"),
+        (Settings::SaysError, "api.err.Invalid"),
+        (Settings::LosesAlerts, "the allowed signatures"),
+    ] {
+        let mut m = MockState::two_by_two();
+        m.settings = settings;
+        let h = start(Opts::writes().mock(m)).await;
+        let c = as_user(&h, ADMIN).await;
+        let a = exempt("10.99.20.10", 5, json!({"confirm": true}));
+        let r = change(&c, "signature_allow_add", a).await;
+        assert!(r.is_error && r.text.contains(says), "{}", r.text);
+        assert_eq!(audited(&h, 2).await[1]["event"], "failed");
+    }
+}
+
+#[tokio::test]
+async fn an_exemption_and_an_allow_list_change_at_the_same_moment_keep_each_other() {
+    let h = start(Opts::writes()).await;
+    let c = as_user(&h, ADMIN).await;
+    let (x, y) = tokio::join!(
+        change(&c, "allow_list_add", allow("203.0.113.1", json!({"confirm": true}))),
+        change(
+            &c,
+            "signature_allow_add",
+            exempt("10.99.20.10", 5, json!({"confirm": true}))
+        ),
+    );
+    assert!(!x.is_error && !y.is_error, "{} {}", x.text, y.text);
+    let s = section(&h, 0, 0);
+    assert_eq!(s["whitelist"].as_array().unwrap().len(), 3);
+    assert_eq!(s["alerts"].as_array().unwrap().len(), 2);
+}
+
+// ---- one device, one zone ------------------------------------------------------------------
+
+#[tokio::test]
+async fn one_device_is_let_into_one_zone_and_the_undo_takes_it_back() {
+    let h = start(Opts::writes()).await;
+    let c = as_user(&h, ADMIN).await;
+    let args = |extra: Value| {
+        let mut a = json!({"host_id": A, "site_id": A1, "client_ip": "10.99.20.10", "to_zone": "workloads"});
+        a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        a
+    };
+    let r = change(&c, "firewall_zone_access_add", args(json!({"dry_run": true}))).await;
+    assert!(!r.is_error, "{}", r.text);
+    let plan = &r.structured["plan"];
+    assert_eq!(plan["name"], "bind: 10.99.20.10 -> Workloads zone");
+    assert_eq!(
+        (&plan["from_zone"], &plan["to_zone"], &plan["networks"]),
+        (&json!("Apps"), &json!("Workloads"), &json!(["A1_Workloads"]))
+    );
+    assert!(h.mock.writes().is_empty());
+
+    let r = change(&c, "firewall_zone_access_add", args(json!({"confirm": true}))).await;
+    assert!(!r.is_error, "{}", r.text);
+    let w = h.mock.writes();
+    assert_eq!((w.len(), w[0].0.as_str()), (1, "POST"));
+    let body: Value = serde_json::from_str(&w[0].2).unwrap();
+    assert_eq!(
+        body["destination"],
+        json!({"zoneId": "z-a1-wl"}),
+        "any address and port"
+    );
+    assert_eq!(body["ipProtocolScope"], json!({"ipVersion": "IPV4"}), "any protocol");
+    assert_eq!(
+        body["source"]["trafficFilter"]["ipAddressFilter"]["items"],
+        json!([{"type": "IP_ADDRESS", "value": "10.99.20.10"}]),
+        "one device only"
+    );
+    assert_eq!(body["action"], json!({"type": "ALLOW", "allowReturnTraffic": true}));
+    let again = change(&c, "firewall_zone_access_add", args(json!({"confirm": true}))).await;
+    assert!(
+        again.is_error && again.text.contains("already exists"),
+        "{}",
+        again.text
+    );
+
+    let undo = &r.structured["plan"]["undo"];
+    let mut a = undo["arguments"].clone();
+    a["confirm"] = json!(true);
+    let r = change(&c, undo["operation"].as_str().unwrap(), a).await;
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(h.mock.state.lock().unwrap().consoles[0].sites[0].policies.len(), 3);
+}
+
+#[tokio::test]
+async fn zone_access_is_for_one_private_address_and_one_inner_zone() {
+    let h = start(Opts::writes()).await;
+    let writer = as_user(&h, WRITER).await;
+    let base =
+        json!({"host_id": A, "site_id": A1, "client_ip": "10.99.20.10", "to_zone": "Workloads", "confirm": true});
+    let r = change(&writer, "firewall_zone_access_add", base.clone()).await;
+    assert!(r.is_error && r.text.contains("unifi:admin"), "{}", r.text);
+    let c = as_user(&h, ADMIN).await;
+    for (key, value) in [
+        ("client_ip", "10.99.20.0/24"),
+        ("client_ip", "203.0.113.9"),
+        ("client_ip", "10.99.99.1"),
+        ("to_zone", "Apps"),
+        ("to_zone", "gateway"),
+        ("to_zone", "External"),
+        ("to_zone", "Nowhere"),
+        ("to_zone", " "),
+        ("label", "x\"; drop"),
+    ] {
+        let mut a = base.clone();
+        a[key] = json!(value);
+        let r = change(&c, "firewall_zone_access_add", a).await;
+        assert!(r.is_error, "{key} {value}: {}", r.text);
+    }
+    assert!(h.mock.writes().is_empty(), "{:?}", h.mock.writes());
 }

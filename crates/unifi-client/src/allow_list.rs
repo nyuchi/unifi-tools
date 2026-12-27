@@ -138,25 +138,42 @@ fn differences(sent: &AllowPlan, now: &Value) -> Vec<String> {
 }
 
 impl Unifi {
-    async fn allow_section(&self, ids: &Ids) -> R<Value> {
+    pub(crate) async fn suppression_section(&self, ids: &Ids) -> R<Value> {
         let path = format!("{}/rest/setting/{SECTION}", Self::legacy(ids));
         section_of(&self.con_get(&ids.host, &path).await?).map_err(UpErr::Other)
     }
 
     /// Work a change out and change nothing.
     pub async fn plan_allow_change(&self, ids: &Ids, step: AllowStep, ip: Ipv4Addr) -> R<AllowPlan> {
-        plan(self.allow_section(ids).await?, step, ip).map_err(UpErr::Other)
+        plan(self.suppression_section(ids).await?, step, ip).map_err(UpErr::Other)
     }
 
     /// Make one change, from the list as it is now, and check it.
     pub async fn allow_change(&self, ids: &Ids, step: AllowStep, ip: Ipv4Addr) -> R<AllowPlan> {
-        // Two changes at once would each send back the list without the other's entry.
-        let lock = self.flight_lock(&format!("allow-list:{}/{}", ids.host, ids.legacy_site));
+        let lock = self.suppression_lock(ids);
         let _one = lock.lock().await;
         let p = self.plan_allow_change(ids, step, ip).await?;
+        self.save_suppression(ids, &p.section, |now| differences(&p, now))
+            .await?;
+        Ok(p)
+    }
+
+    /// Held over every change to the section, whichever list it is for: two changes at
+    /// once would each send back the section without the other's entry.
+    pub(crate) fn suppression_lock(&self, ids: &Ids) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+        self.flight_lock(&format!("allow-list:{}/{}", ids.host, ids.legacy_site))
+    }
+
+    /// Send the whole section and read it back. `wrong` names the parts that are not as sent.
+    pub(crate) async fn save_suppression(
+        &self,
+        ids: &Ids,
+        section: &Value,
+        wrong: impl Fn(&Value) -> Vec<String>,
+    ) -> R<()> {
         let path = format!("{}/set/setting/{SECTION}", Self::legacy(ids));
         let answer = self
-            .send(Some(&ids.host), Method::POST, &path, &[], Some(&p.section))
+            .send(Some(&ids.host), Method::POST, &path, &[], Some(section))
             .await
             .map_err(|e| match e {
                 UpErr::KeyRejected(403) => UpErr::Other(
@@ -178,14 +195,14 @@ impl Unifi {
                     .collect::<String>()
             )));
         }
-        let now = self.allow_section(ids).await.map_err(|e| {
+        let now = self.suppression_section(ids).await.map_err(|e| {
             UpErr::Other(format!(
                 "UniFi accepted the change, but reading it back failed ({e}). Look at the list before going on."
             ))
         })?;
-        let wrong = differences(&p, &now);
+        let wrong = wrong(&now);
         if wrong.is_empty() {
-            Ok(p)
+            Ok(())
         } else {
             Err(UpErr::Other(format!(
                 "UniFi accepted the change, but what it holds now is not what was sent: {}. Look at it in the UniFi interface; nothing more was changed here.",

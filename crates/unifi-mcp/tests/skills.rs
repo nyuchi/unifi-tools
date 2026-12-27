@@ -50,7 +50,15 @@ fn every_skill_has_valid_frontmatter_and_real_tool_names() {
             }
         }
         // A name in `code` with an underscore is an operation, an argument or a tool.
-        let arguments = ["host_id", "site_id", "dry_run", "bindings_only", "has_more"];
+        let arguments = [
+            "host_id",
+            "site_id",
+            "dry_run",
+            "bindings_only",
+            "has_more",
+            "client_ip",
+            "to_zone",
+        ];
         for w in text.split('`').skip(1).step_by(2) {
             let name = w.split(':').next().unwrap_or("");
             if name.contains('_') && name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {

@@ -1,13 +1,13 @@
 ---
 name: unifi-safe-writes
-description: Checklist for changes on UniFi with unifi_change (restart a device, power-cycle a PoE port, authorize or revoke guest access, change the intrusion-prevention allow list) so every change is previewed, confirmed and audited. Use before calling it.
+description: Checklist for changes on UniFi with unifi_change (restart a device, power-cycle a PoE port, authorize or revoke guest access, change what intrusion prevention ignores) so every change is previewed, confirmed and audited. Use before calling it.
 ---
 
 # Safe writes
 
 Reads (`hosts`, `sites`, `firewall_policies`, ...) are operations of the `unifi_execute` tool. Changes are operations of the `unifi_change` tool, with the same shape: `{"operation": ..., "arguments": {...}}`. `unifi_change` is listed only when changes are switched on at the server.
 
-`unifi_change` changes the live network: `restart_device`, `power_cycle_port`, `guest_access` (write tier), `allow_list_add` and `allow_list_remove` (admin tier), and the firewall bindings (admin tier, see `unifi-firewall-bindings`).
+`unifi_change` changes the live network: `restart_device`, `power_cycle_port`, `guest_access` (write tier), `allow_list_add`, `allow_list_remove`, `signature_allow_add` and `signature_allow_remove` (admin tier), and the firewall bindings (admin tier, see `unifi-firewall-bindings`).
 
 ## Checklist (all of it, every time)
 
@@ -18,7 +18,12 @@ Reads (`hosts`, `sites`, `firewall_policies`, ...) are operations of the `unifi_
 5. Run it with `dry_run: false` and `confirm: true`.
 6. Verify with a read (`devices`, `clients`) and report the outcome. Devices need time to come back; check again before calling it a failure.
 
-## The allow list
+## One signature or the allow list
+
+- When one signature is wrong about one device, use `signature_allow_add`: that device is exempt from that signature and still checked by every other. Take the signature's number, name and category from the blocked flow (`read_path`, `v2/api/site/{site}/traffic-flows`), never from memory.
+- After it, have the user repeat what was blocked. An empty threats list does not prove that UniFi stopped blocking.
+
+The allow list is the wide choice:
 
 - Use it for an address that keeps being blocked by mistake. First look at `threats`: which rule, which devices, and who the address belongs to. Say so if you cannot tell that it is a mistake.
 - One address per change, never a range. A private address takes that whole device out of protection: suggest it only if the user asks for it.

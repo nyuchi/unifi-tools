@@ -12,6 +12,7 @@ pub mod extras;
 pub mod net;
 pub mod raw;
 pub mod redact;
+pub mod signatures;
 pub mod tls;
 pub mod unifi;
 pub mod zones;

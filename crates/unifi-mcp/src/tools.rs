@@ -2,7 +2,7 @@
 //! and the logic that maps each tool onto the UniFi client.
 //!
 //! Reads need the read tier (every verified identity). The write tools need
-//! the write tier (firewall bindings and the allow list: admin), `UNIFI_WRITES_ENABLED=true`,
+//! the write tier (firewall and intrusion prevention: admin), `UNIFI_WRITES_ENABLED=true`,
 //! `confirm: true` (or `dry_run: true`, which changes nothing), and are
 //! rate limited and audited. Firewall changes only ever touch policies whose
 //! name starts with `bind: `.
@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use unifi_client::allow_list::{AllowStep, listable};
 use unifi_client::extras::ThreatEndpoint;
 use unifi_client::redact;
+use unifi_client::signatures::{Side, Signature};
 
 use crate::auth::{Caller, Tier};
 use crate::config::BIND_PREFIX;
@@ -868,8 +869,8 @@ pub struct WriteOut {
     pub dry_run: bool,
     pub action: String,
     pub detail: String,
-    /// The policy that would be, or was, created or the policies removed; for the allow list,
-    /// the entry, the list as it becomes and the change that undoes it.
+    /// The policy that would be, or was, created or the policies removed; for the allow list and
+    /// the signatures, the entry, what it stood in before and after, and the change that undoes it.
     pub plan: Option<Value>,
 }
 
@@ -1095,24 +1096,25 @@ fn valid_label(l: &str) -> bool {
         })
 }
 
+fn private_ip(s: &str, what: &str) -> Result<Ipv4Addr, Out> {
+    let v: Ipv4Addr = s
+        .trim()
+        .parse()
+        .map_err(|_| bad(format!("{what} must be an IPv4 address.")))?;
+    if !is_private(v) {
+        return Err(bad(format!(
+            "{what} must be a private (RFC 1918) address: bindings are for the internal VLANs."
+        )));
+    }
+    Ok(v)
+}
+
 pub async fn binding_add(st: &AppState, c: &Caller, a: &BindAddArgs) -> ToolRes {
     const T: &str = "unifi_firewall_binding_add";
     require(st, c, T, Tier::Admin)?;
     explicit(&a.host_id, &a.site_id)?;
-    let ip = |s: &str, what: &str| -> Result<Ipv4Addr, Out> {
-        let v: Ipv4Addr = s
-            .trim()
-            .parse()
-            .map_err(|_| bad(format!("{what} must be an IPv4 address.")))?;
-        if !is_private(v) {
-            return Err(bad(format!(
-                "{what} must be a private (RFC 1918) address: bindings are for the internal VLANs."
-            )));
-        }
-        Ok(v)
-    };
-    let client = ip(&a.client_ip, "client_ip")?;
-    let server = ip(&a.server_ip, "server_ip")?;
+    let client = private_ip(&a.client_ip, "client_ip")?;
+    let server = private_ip(&a.server_ip, "server_ip")?;
     if client == server {
         return Err(bad("client_ip and server_ip must differ."));
     }
@@ -1159,6 +1161,81 @@ pub async fn binding_add(st: &AppState, c: &Caller, a: &BindAddArgs) -> ToolRes 
         false,
         "CREATE_BINDING",
         format!("Bound {sentence} as \"{}\".", plan.name),
+        Some(summary),
+    )
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ZoneAccessArgs {
+    /// Console id from the hosts operation (required, no default).
+    pub host_id: String,
+    /// Site id from the sites operation (required, no default).
+    pub site_id: String,
+    /// The one device that gets in (private IPv4). Give it a fixed address first.
+    pub client_ip: String,
+    /// The zone it may reach, by name (see firewall_zones). Not External or Gateway.
+    #[schemars(length(min = 1, max = 80))]
+    pub to_zone: String,
+    /// Policy label; the policy is named `bind: <label>`. Default `<client> -> <zone> zone`.
+    #[schemars(length(max = 80))]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// Let one device reach every address and port of one zone. `firewall_binding_remove` takes it back.
+pub async fn zone_access_add(st: &AppState, c: &Caller, a: &ZoneAccessArgs) -> ToolRes {
+    const T: &str = "unifi_firewall_zone_access_add";
+    require(st, c, T, Tier::Admin)?;
+    explicit(&a.host_id, &a.site_id)?;
+    let client = private_ip(&a.client_ip, "client_ip")?;
+    if a.to_zone.trim().is_empty() || a.to_zone.len() > 80 || a.to_zone.chars().any(char::is_control) {
+        return Err(bad("to_zone must be the name of one zone (see firewall_zones)."));
+    }
+    if a.label.as_deref().is_some_and(|l| !valid_label(l)) {
+        return Err(bad(
+            "label must be 1 to 80 characters of letters, digits, space and . _ : > - , / ( ).",
+        ));
+    }
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "client_ip": client.to_string(), "to_zone": a.to_zone, "label": a.label, "dry_run": a.dry_run});
+    write_gate(st, c, T, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let (plan, networks) = st
+        .unifi
+        .plan_zone_access(&ids, client, &a.to_zone, a.label.as_deref())
+        .await?;
+    // The default label takes the zone's name, which a person chose: the undo must accept it too.
+    let label = plan.name.strip_prefix(BIND_PREFIX).unwrap_or_default().to_string();
+    if !valid_label(&label) {
+        return Err(bad(
+            "The zone's name does not fit in a policy label. Pass a label of letters, digits, space and . _ : > - , / ( ).",
+        ));
+    }
+    let summary = json!({"name": plan.name, "from_zone": plan.src_zone.name, "to_zone": plan.dst_zone.name, "networks": networks, "policy": plan.body,
+        "undo": {"operation": "firewall_binding_remove", "arguments": {"host_id": ids.host, "site_id": ids.site, "label": label}}});
+    let sentence = format!(
+        "{client} ({}) open connections to every address and port in the {} zone, as \"{}\". The zone gets no way in to it.",
+        plan.src_zone.name, plan.dst_zone.name, plan.name
+    );
+    if a.dry_run {
+        return write_out(
+            &ids,
+            true,
+            "ALLOW_ZONE_ACCESS",
+            format!("Would let {sentence}"),
+            Some(summary),
+        );
+    }
+    let r = st.unifi.create_binding(&ids, &plan).await;
+    audit_result(st, c, T, r.is_ok(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "name": plan.name, "id": r.as_ref().ok().cloned().flatten()})).await;
+    r?;
+    write_out(
+        &ids,
+        false,
+        "ALLOW_ZONE_ACCESS",
+        format!("The firewall now lets {sentence}"),
         Some(summary),
     )
 }
@@ -1319,4 +1396,145 @@ pub async fn allow_list_add(st: &AppState, c: &Caller, a: &AllowListArgs) -> Too
 
 pub async fn allow_list_remove(st: &AppState, c: &Caller, a: &AllowListArgs) -> ToolRes {
     allow_list(st, c, a, AllowStep::Remove).await
+}
+
+// ---- one device, one signature -------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SideArg {
+    /// What the device sends sets the signature off.
+    #[default]
+    Source,
+    /// What is sent to the device sets it off.
+    Destination,
+    Both,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SignatureAllowArgs {
+    /// Console id from the hosts operation (required, no default).
+    pub host_id: String,
+    /// Site id from the sites operation (required, no default).
+    pub site_id: String,
+    /// The one device, by IPv4 address. No ranges.
+    #[schemars(length(max = 40))]
+    pub address: String,
+    /// The signature's number: ips.signature_id of the blocked flow (read_path v2/api/site/{site}/traffic-flows).
+    pub signature_id: u32,
+    /// Its name: ips.signature of the same flow.
+    #[schemars(length(min = 1, max = 200))]
+    pub signature: String,
+    /// Its category: ips.category_name of the same flow, e.g. "emerging-scan".
+    #[schemars(length(min = 1, max = 64))]
+    pub category: String,
+    /// Which end of the traffic the device is. Default source.
+    #[serde(default)]
+    pub side: SideArg,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SignatureDisallowArgs {
+    /// Console id from the hosts operation (required, no default).
+    pub host_id: String,
+    /// Site id from the sites operation (required, no default).
+    pub site_id: String,
+    /// The one device, by IPv4 address. No ranges.
+    #[schemars(length(max = 40))]
+    pub address: String,
+    /// The signature's number.
+    pub signature_id: u32,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+pub async fn signature_allow_add(st: &AppState, c: &Caller, a: &SignatureAllowArgs) -> ToolRes {
+    const T: &str = "unifi_signature_allow_add";
+    require(st, c, T, Tier::Admin)?;
+    explicit(&a.host_id, &a.site_id)?;
+    let ip = listable(&a.address).map_err(bad)?;
+    let sig = Signature::check(a.signature_id, &a.signature, &a.category).map_err(bad)?;
+    let side = match a.side {
+        SideArg::Source => Side::Source,
+        SideArg::Destination => Side::Destination,
+        SideArg::Both => Side::Both,
+    };
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "address": ip.to_string(), "signature_id": sig.id, "dry_run": a.dry_run});
+    write_gate(st, c, T, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let plan = if a.dry_run {
+        st.unifi.plan_signature_add(&ids, &sig, ip, side).await?
+    } else {
+        let r = st.unifi.signature_add(&ids, &sig, ip, side).await;
+        audit_result(st, c, T, r.is_ok(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "address": ip.to_string(), "signature_id": sig.id, "changed": r.as_ref().ok().map(|p| &p.changed), "error": r.as_ref().err().map(|e| e.outcome())})).await;
+        r?
+    };
+    let named = format!("signature {} ({})", sig.id, sig.name);
+    let detail = if a.dry_run {
+        format!(
+            "{ip} would no longer set off {named}. Every other signature still checks it, and this one still checks every other device."
+        )
+    } else {
+        format!(
+            "{ip} is exempt from {named}. Read back and confirmed. Now repeat what was blocked: only a connection that works proves that UniFi stopped blocking it, since a block that is no longer reported looks the same in the threats list."
+        )
+    };
+    write_out(
+        &ids,
+        a.dry_run,
+        "SIGNATURE_ALLOW_ADD",
+        detail,
+        Some(json!({
+            "entry": plan.changed,
+            "signature_before": plan.before,
+            "signature_after": plan.after,
+            "undo": {"operation": "signature_allow_remove", "arguments": {"host_id": ids.host, "site_id": ids.site, "address": ip.to_string(), "signature_id": sig.id}},
+        })),
+    )
+}
+
+pub async fn signature_allow_remove(st: &AppState, c: &Caller, a: &SignatureDisallowArgs) -> ToolRes {
+    const T: &str = "unifi_signature_allow_remove";
+    require(st, c, T, Tier::Admin)?;
+    explicit(&a.host_id, &a.site_id)?;
+    let ip = listable(&a.address).map_err(bad)?;
+    let id = a.signature_id;
+    let detail = json!({"host_id": a.host_id, "site_id": a.site_id, "email": c.email, "address": ip.to_string(), "signature_id": id, "dry_run": a.dry_run});
+    write_gate(st, c, T, a.dry_run, a.confirm, &detail).await?;
+    let ids = resolve_explicit(st, &a.host_id, &a.site_id).await?;
+    let plan = if a.dry_run {
+        st.unifi.plan_signature_remove(&ids, id, ip).await?
+    } else {
+        let r = st.unifi.signature_remove(&ids, id, ip).await;
+        audit_result(st, c, T, r.is_ok(), &json!({"host_id": ids.host, "site_id": ids.site, "email": c.email, "address": ip.to_string(), "signature_id": id, "changed": r.as_ref().ok().map(|p| &p.changed), "error": r.as_ref().err().map(|e| e.outcome())})).await;
+        r?
+    };
+    let side = match plan.changed.first().and_then(|e| e["direction"].as_str()) {
+        Some("src") => "source",
+        Some("dest") => "destination",
+        _ => "both",
+    };
+    write_out(
+        &ids,
+        a.dry_run,
+        "SIGNATURE_ALLOW_REMOVE",
+        if a.dry_run {
+            format!("Signature {id} would check {ip} again and may block it.")
+        } else {
+            format!("Signature {id} checks {ip} again. Read back and confirmed.")
+        },
+        Some(json!({
+            "entry": plan.changed,
+            "signature_before": plan.before,
+            "signature_after": plan.after,
+            "undo": {"operation": "signature_allow_add", "arguments": {"host_id": ids.host, "site_id": ids.site, "address": ip.to_string(), "signature_id": id,
+                "signature": plan.before["signature"], "category": plan.before["category"], "side": side}},
+        })),
+    )
 }

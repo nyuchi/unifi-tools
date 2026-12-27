@@ -9,11 +9,11 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 
 ## Tools (2, or 3 with changes switched on)
 
-| Tool               | Tier  | What                                                                                                                              |
-| ------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `unifi_execute`    | read  | run one read operation; it can change nothing                                                                                     |
-| `unifi_show_panel` | read  | a visual panel: threats, devices or connected clients                                                                             |
-| `unifi_change`     | write | run one of seven changes; listed only with `UNIFI_WRITES_ENABLED=true` (firewall bindings and the allow list need the admin tier) |
+| Tool               | Tier  | What                                                                                                                         |
+| ------------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `unifi_execute`    | read  | run one read operation; it can change nothing                                                                                |
+| `unifi_show_panel` | read  | a visual panel: threats, devices or connected clients                                                                        |
+| `unifi_change`     | write | run one of ten changes; listed only with `UNIFI_WRITES_ENABLED=true` (firewall and intrusion prevention need the admin tier) |
 
 `unifi_execute` and `unifi_change` both take `{"operation": NAME, "arguments": {...}}`. They are two tools so that allowing the first in a client never allows a change.
 
@@ -37,9 +37,12 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 | `power_cycle_port`          | write | power-cycle one PoE port                  |
 | `guest_access`              | write | authorize or revoke guest access          |
 | `firewall_binding_add`      | admin | create one `bind: <label>` ALLOW policy   |
+| `firewall_zone_access_add`  | admin | let one device reach everything in a zone |
 | `firewall_binding_remove`   | admin | delete the `bind: <label>` policy         |
 | `allow_list_add`            | admin | stop intrusion prevention for one address |
 | `allow_list_remove`         | admin | check that address again                  |
+| `signature_allow_add`       | admin | exempt one device from one signature      |
+| `signature_allow_remove`    | admin | let that signature check it again         |
 
 All tools declare `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, a title and an `outputSchema`; results are bounded (lists take `limit` up to 200 and `offset`; a result over 90 KB is refused). Field names are snake_case (`product_line`, `connected_at`). An argument an operation does not have is an error, never ignored.
 
@@ -70,9 +73,11 @@ Reads take optional `host_id` and `site_id`. With exactly one console (or one si
 
 ### Write rules
 
-A write runs only if all of these hold: the caller's tier (restart, power-cycle, guest: write; firewall bindings and the allow list: admin), `UNIFI_WRITES_ENABLED=true`, `confirm: true`, the per-caller write rate limit, and the audit log accepting the entry (when `UNIFI_AUDIT_FILE` is set, an unwritable file blocks the write). `dry_run: true` previews and changes nothing; it works with the writes switch off and does not need `confirm` (`unifi_change` is then not listed, but answers). Refusals name what is missing, for example `needs the unifi:write permission (your email must be in UNIFI_WRITE_EMAILS ...)`.
+A write runs only if all of these hold: the caller's tier (restart, power-cycle, guest: write; firewall and intrusion prevention: admin), `UNIFI_WRITES_ENABLED=true`, `confirm: true`, the per-caller write rate limit, and the audit log accepting the entry (when `UNIFI_AUDIT_FILE` is set, an unwritable file blocks the write). `dry_run: true` previews and changes nothing; it works with the writes switch off and does not need `confirm` (`unifi_change` is then not listed, but answers). Refusals name what is missing, for example `needs the unifi:write permission (your email must be in UNIFI_WRITE_EMAILS ...)`.
 
 Firewall changes only ever touch policies whose name starts with `bind:`. `add` creates a one-way ALLOW with return traffic between two **private** addresses in different zones for 1 to 16 ports, resolving each zone through the network that owns the address (never by zone name; duplicate zone names are refused) and refusing a name that already exists. `remove` matches the exact name, only user-defined policies, and re-checks the prefix before deleting. A policy not named `bind: ...` cannot be edited or deleted by any operation.
+
+`firewall_zone_access_add` is the wide form, for a computer you administer from: one private address may open connections to every address, port and protocol in one zone. The zone is named, in any case, and must be one of local networks: External and Gateway are refused. The zone gets no way back in beyond replies. The preview lists the networks in it. `firewall_binding_remove` takes it back. Give the device a fixed address first, or the rule follows whoever gets it next.
 
 The allow list (`allow_list_add`, `allow_list_remove`) is the console's Security Detection Allow List: traffic to and from an address on it is not checked by intrusion prevention, for any device on the site.
 
@@ -82,6 +87,12 @@ The allow list (`allow_list_add`, `allow_list_remove`) is the console's Security
 - **Undo.** The preview and the answer show the list before and after, and the call that takes the change back.
 
 This path (`api/s/{site}/set/setting/ips_suppression`) is the console's own, not in Ubiquiti's documented API. An older console that keeps the list elsewhere is refused.
+
+`signature_allow_add` and `signature_allow_remove` change the other half of that section, the allowed signatures ("Allow Signature" in the console), under the same rules. Use them before the allow list when one signature is wrong about one device: every other signature goes on checking it, and that one goes on checking everybody else.
+
+- **What to pass.** `signature_id`, `signature` and `category` as the blocked flow shows them: `read_path` with `v2/api/site/{site}/traffic-flows`, fields `ips.signature_id`, `ips.signature` and `ips.category_name`. Flows are kept for a short time, so read them soon after the block.
+- **One device.** `side` says which end of the traffic it is: `source` (the default), `destination` or `both`. A signature is never allowed for every device, and one that already is, is left alone. When its last address goes, the entry goes too.
+- **Test it.** Ubiquiti says an allowed signature no longer triggers detection or prevention. Suricata's own `suppress` hides the alert and still drops the traffic, and this has not been checked on every console. So repeat what was blocked: an empty threats list alone proves nothing.
 
 ### Audit
 
