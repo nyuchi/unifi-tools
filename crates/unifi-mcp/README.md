@@ -9,10 +9,10 @@ A remote [MCP](https://modelcontextprotocol.io) server, in Rust, for UniFi conso
 
 ## Tools (2, or 3 with changes switched on)
 
-| Tool               | Tier  | What                                                                                                                              |
-| ------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `unifi_execute`    | read  | run one read operation; it can change nothing                                                                                     |
-| `unifi_show_panel` | read  | a visual panel: threats, devices or connected clients                                                                             |
+| Tool               | Tier  | What                                                                                                                         |
+| ------------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `unifi_execute`    | read  | run one read operation; it can change nothing                                                                                |
+| `unifi_show_panel` | read  | a visual panel: threats, devices or connected clients                                                                        |
 | `unifi_change`     | write | run one of ten changes; listed only with `UNIFI_WRITES_ENABLED=true` (firewall and intrusion prevention need the admin tier) |
 
 `unifi_execute` and `unifi_change` both take `{"operation": NAME, "arguments": {...}}`. They are two tools so that allowing the first in a client never allows a change.
