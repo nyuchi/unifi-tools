@@ -238,7 +238,16 @@ async fn handler(State(st): State<Shared>, req: Request) -> Response {
         Some(ids) => ids.iter().any(|x| x == id),
         None => !claimed.iter().any(|x| x == id),
     };
-    let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let mut seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    // A console reached directly serves the same calls under /proxy/network, for itself only.
+    let own = s.consoles.first().map(|c| c.id.clone()).unwrap_or_default();
+    if seg.starts_with(&["proxy", "network"]) {
+        let rest = seg.split_off(1);
+        seg = ["v1", "connector", "consoles", own.as_str()]
+            .into_iter()
+            .chain(rest)
+            .collect();
+    }
     if seg.len() > 2 && seg[1] == "connector" && s.throttle > 0 {
         s.throttle -= 1;
         let mut r = reply(429, json!({"message": "slow down"}));

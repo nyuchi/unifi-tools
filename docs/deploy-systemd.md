@@ -30,3 +30,23 @@ systemctl restart unifi-mcp    # the service reads its own copy of the file, mad
 ```
 
 Use `--file` for a key file other than `/etc/unifi-mcp/secrets/unifi-api-key`.
+
+## A console reached directly
+
+A key made inside a console (Network > Settings > Control Plane > Integrations) works only against that console. To use one next to the cloud key, name the console and give it its own settings:
+
+```sh
+UNIFI_CONSOLES=office
+UNIFI_CONSOLE_OFFICE_URL=https://192.0.2.10
+UNIFI_CONSOLE_OFFICE_CERT_SHA256=<SHA-256 of the console certificate>
+```
+
+and give the service the key as a second credential (`systemctl edit unifi-mcp`):
+
+```ini
+[Service]
+LoadCredential=unifi-office-key:/etc/unifi-mcp/secrets/office-api-key
+Environment=UNIFI_CONSOLE_OFFICE_API_KEY_FILE=%d/unifi-office-key
+```
+
+The name is the console's `host_id`.
